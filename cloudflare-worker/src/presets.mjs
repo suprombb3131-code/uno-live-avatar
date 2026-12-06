@@ -1,5 +1,35 @@
-// Built-in Character Presets, Studio Room Scenes, RVC Voice Models & Credit Packages
-// for U-NO Live Avatar Studio (https://live.unoaistudio.com)
+// Built-in Character Presets, Engine Tiers, Studio Room Scenes, RVC Voice Models & Credit Packages
+// for U-NO Live Avatar Studio v3.0 (https://live.unoaistudio.com)
+
+export const ENGINE_TIERS = [
+  {
+    id: 'personalive',
+    tier: 'standard',
+    credits_per_min: 3,
+    name_th: '🎭 โหมดสวมร่าง 3 มิติไร้หน้าเบี้ยว (PersonaLive 3D)',
+    short_th: 'สวมร่าง 3 มิติ (หัว+ผม+ไหล่)',
+    desc_th: 'โครงกระดูก 3 มิติ + Streaming Diffusion หันข้าง 45° หน้าไม่ยืดเบี้ยว ผมพลิ้ว คอและไหล่ขยับตามจริง',
+    badge_th: 'แนะนำ! เนียนสุด 3 เครดิต/นาที',
+  },
+  {
+    id: 'faceswap',
+    tier: 'standard',
+    credits_per_min: 2,
+    name_th: '🛍️ โหมดแม่ค้าถือสินค้าจริง (HyperSwap 256 Pro)',
+    short_th: 'ถือสินค้าจริง (XSeg Shield)',
+    desc_th: 'สลับใบหน้า AI เกลี่ยสีคอจริง + เกราะ XSeg ชูขวดครีม/ซองสินค้าบังหน้าได้ ตัวหนังสือคมกริบไม่เบลอ',
+    badge_th: 'สายปักตะกร้า 2 เครดิต/นาที',
+  },
+  {
+    id: 'wan_vip',
+    tier: 'vip',
+    credits_per_min: 6,
+    name_th: '👑 ห้อง VIP เต็มตัวขยับ 133 ข้อต่อ (EditaLive Wan-Animate)',
+    short_th: 'VIP เต็มตัว (Wan-Animate 14B)',
+    desc_th: 'โมเดลยักษ์ 14B บนการ์ดจอ 48–80GB จับโครงกระดูกทั้งตัว+นิ้วมือ 133 จุด เดินหมุนตัว/สั่งเปลี่ยนชุดด้วยข้อความได้!',
+    badge_th: 'สายจัดเต็ม VIP 6 เครดิต/นาที',
+  },
+];
 
 export const CREDIT_PACKAGES = [
   {
@@ -55,7 +85,7 @@ export const CHARACTER_PRESETS = [
     name_th: 'แพรว — แม่ค้าบิวตี้ผิวออร่า',
     name_en: 'Praew — Beauty Host',
     mode: 'faceswap',
-    tag_th: 'ขายสกินแคร์/ครีม (ชูของจริงได้)',
+    tag_th: 'ขายสกินแคร์/ครีม (รองรับทุกโหมด)',
     accent: '#f472b6',
     gradient: 'linear-gradient(145deg, #500724, #9d174d, #f472b6)',
     avatar_emoji: '👩‍💼',
@@ -66,8 +96,8 @@ export const CHARACTER_PRESETS = [
     id: 'preset_nana',
     name_th: 'นานะ — นางแบบลุคเกาหลีสายแฟชั่น',
     name_en: 'Nana — K-Style Fashion',
-    mode: 'faceswap',
-    tag_th: 'ขายเสื้อผ้า/กระเป๋า/เครื่องประดับ',
+    mode: 'personalive',
+    tag_th: 'สวมร่าง 3D / VIP เต็มตัวสวยมาก',
     accent: '#c084fc',
     gradient: 'linear-gradient(145deg, #2e1065, #6b21a8, #c084fc)',
     avatar_emoji: '👩🏻‍🦰',
@@ -78,8 +108,8 @@ export const CHARACTER_PRESETS = [
     id: 'preset_mintra',
     name_th: 'มินตรา — พิธีกรสาวลุคพรีเมียม',
     name_en: 'Mintra — Luxury Presenter',
-    mode: 'faceswap',
-    tag_th: 'อาหารเสริม/คลินิก/สินค้าสุขภาพ',
+    mode: 'personalive',
+    tag_th: 'อาหารเสริม/คลินิก/ผู้ประกาศ AI',
     accent: '#38bdf8',
     gradient: 'linear-gradient(145deg, #082f49, #0369a1, #38bdf8)',
     avatar_emoji: '👩🏻‍⚕️',
@@ -100,22 +130,22 @@ export const CHARACTER_PRESETS = [
   },
   {
     id: 'preset_airin_lp',
-    name_th: 'ไอริน — พิธีกร AI สตูดิโอ (รูปนิ่งขยับ)',
-    name_en: 'Airin — Studio Portrait Avatar',
-    mode: 'liveportrait',
-    tag_th: 'ไม่ต้องแต่งตัว/ปิดไฟนอนพูดได้',
+    name_th: 'ไอริน — พิธีกร AI สตูดิโอ 3D',
+    name_en: 'Airin — 3D Studio Avatar',
+    mode: 'personalive',
+    tag_th: 'หันข้างผมพลิ้ว ไม่ต้องแต่งตัวหน้ากล้อง',
     accent: '#fbbf24',
     gradient: 'linear-gradient(145deg, #451a03, #b45309, #fbbf24)',
     avatar_emoji: '✨',
     image_url: '/presets/preset_airin_lp.jpg',
-    prompt_hint: 'Half-body studio portrait, front facing, slight smile, FasterLivePortrait ready',
+    prompt_hint: 'Half-body studio portrait, front facing, slight smile, PersonaLive 3D ready',
   },
   {
     id: 'preset_luna_vtuber',
     name_th: 'ลูน่า — ไอดอล VTuber อนิเมะ 3D',
     name_en: 'Luna — 3D Anime VTuber',
-    mode: 'liveportrait',
-    tag_th: 'สตรีมเกม/พูดคุยแฟนคลับ/พากย์สด',
+    mode: 'personalive',
+    tag_th: 'สตรีมเกม/พูดคุยแฟนคลับ/VIP อนิเมะ',
     accent: '#818cf8',
     gradient: 'linear-gradient(145deg, #1e1b4b, #4338ca, #818cf8)',
     avatar_emoji: '🎀',
@@ -172,11 +202,11 @@ export const STUDIO_SCENES = [
   },
   {
     id: 'original_bg',
-    name_th: 'ใช้ฉากห้องจริง (ไม่ตัดฉากหลัง)',
-    name_en: 'Keep Real Room Background',
+    name_th: 'ใช้ฉากต้นฉบับของตัวละคร / ห้องจริง',
+    name_en: 'Keep Native Scene Background',
     style_css: 'linear-gradient(160deg, #18181b 0%, #27272a 100%)',
     relight_temp: 'none',
-    badge_th: 'ประหยัดโหลดสุด',
+    badge_th: 'ฉากต้นฉบับ 3D',
   },
 ];
 
@@ -201,14 +231,8 @@ export const RVC_VOICES = [
   },
   {
     id: 'thai_warm_male',
-    name_th: 'เสียงคุณภัทร — ชายทุ้มอบอุ่น สุขุม',
+    name_th: 'เสียงคุณคิน — หนุ่มทุ้มนุ่ม สุภาพ น่าฟัง',
     pitch_shift: -6,
-    gender: 'male',
-  },
-  {
-    id: 'thai_energetic_male',
-    name_th: 'เสียงคุณคิน — พิธีกรชายสายโปรโมชันดุดัน',
-    pitch_shift: -4,
     gender: 'male',
   },
 ];
@@ -218,24 +242,24 @@ export const RTMP_PLATFORM_PRESETS = [
     id: 'tiktok',
     name: 'TikTok Live',
     default_url: 'rtmp://push.tiktokv.com/live/',
-    hint_th: 'วาง Server URL + Stream Key จาก TikTok Live Studio / ผู้ขาย',
+    hint_th: 'คัดลอก Server URL และ Stream Key จากโปรแกรม TikTok Live Studio หรือหน้า Live Center',
   },
   {
     id: 'facebook',
     name: 'Facebook Live',
     default_url: 'rtmps://live-api-s.facebook.com:443/rtmp/',
-    hint_th: 'คัดลอก Stream Key จากหน้า Facebook Live Producer มาวางได้เลย',
+    hint_th: 'คัดลอกมาจากเมนู สร้างวิดีโอถ่ายทอดสด -> ใช้ซอฟต์แวร์สตรีมมิ่ง (Stream Key)',
   },
   {
     id: 'youtube',
     name: 'YouTube Live',
     default_url: 'rtmp://a.rtmp.youtube.com/live2/',
-    hint_th: 'วาง Stream Key จาก YouTube Studio -> Go Live',
+    hint_th: 'คัดลอก Stream URL และ Stream Key จากหน้า YouTube Studio -> Go Live',
   },
   {
     id: 'shopee',
-    name: 'Shopee / Custom RTMP',
+    name: 'Shopee Live',
     default_url: 'rtmp://',
-    hint_th: 'รองรับ Shopee Live PC RTMP หรือแพลตฟอร์ม RTMP/RTMPS ทุกค่าย',
+    hint_th: 'นำลิงก์ RTMP PC Live จากหน้า Shopee Seller Live Center มาวางได้เลย',
   },
 ];

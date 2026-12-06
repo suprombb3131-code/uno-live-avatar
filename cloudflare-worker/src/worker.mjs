@@ -1,4 +1,5 @@
 import {
+  ENGINE_TIERS,
   CREDIT_PACKAGES,
   CHARACTER_PRESETS,
   STUDIO_SCENES,
@@ -13,11 +14,14 @@ import {
   pushGpuSessionUpdate,
   estimateGpuCostPerMin,
   controlReusablePod,
+  resolvePodTier,
 } from './runpod-turn.mjs';
 import {
   GPU_BOOTSTRAP_SH,
   GPU_DOWNLOAD_MODELS_PY,
   GPU_HYPERREAL_ENGINE_PY,
+  GPU_PERSONALIVE_RUNNER_PY,
+  GPU_EDITALIVE_RUNNER_PY,
   GPU_SERVER_PY,
 } from './gpu-bundle.mjs';
 
@@ -26,15 +30,19 @@ const OFFICIAL_ORIGIN = 'https://live.unoaistudio.com';
 const DEFAULT_SETTINGS = {
   welcomeBonusCredits: 6,
   rateBasePerMin: 2,
+  ratePersonaPerMin: 3,
+  rateVipPerMin: 6,
+  rateRvcAddonPerMin: 1,
   rateRvcPerMin: 3,
-  gpuTypeId: 'NVIDIA L4',
+  gpuTypeId: 'NVIDIA GeForce RTX 4090',
   cloudType: 'SECURE',
   gpuWorkerPort: 8765,
-  maxSessionsPerPod: 3,
+  maxSessionsPerPod: 2,
   idleGraceSeconds: 180,
   dockerImage: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
+  vipDockerImage: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
   volumeInGb: 0,
-  containerDiskInGb: 40,
+  containerDiskInGb: 50,
   networkVolumeId: '',
   warmPodUrl: '',
   reusablePodId: '',
@@ -48,6 +56,25 @@ const DEFAULT_SETTINGS = {
   workerSharedSecret: '',
   adminPasswordHash: '',
 };
+
+function normalizeEngineMode(raw) {
+  const m = String(raw || 'personalive').trim().toLowerCase();
+  if (m === 'wan_vip' || m === 'editalive' || m === 'vip' || m === 'wan_animate') return 'wan_vip';
+  if (m === 'personalive' || m === 'liveportrait' || m === 'diffusion_3d' || m === 'guava') return 'personalive';
+  return 'faceswap';
+}
+
+function computeSessionRatePerMin(engineMode, rvcEnabled, settings) {
+  const mode = normalizeEngineMode(engineMode);
+  const base =
+    mode === 'wan_vip'
+      ? Number(settings.rateVipPerMin || 6)
+      : mode === 'personalive'
+        ? Number(settings.ratePersonaPerMin || 3)
+        : Number(settings.rateBasePerMin || 2);
+  const rvcAddon = rvcEnabled ? Number(settings.rateRvcAddonPerMin || 1) : 0;
+  return Math.max(1, base + rvcAddon);
+}
 
 let schemaInitialized = false;
 
@@ -162,8 +189,14 @@ async function getAuthenticatedUser(request, db) {
   if (authHeader.startsWith('Bearer ')) {
     rawToken = authHeader.slice(7).trim();
   } else {
-    const cookies = parseCookies(request.headers.get('Cookie') || '');
-    rawToken = cookies.uno_live_token || '';
+    const reqUrl = new URL(request.url);
+    const qTok = (reqUrl.searchParams.get('token') || '').trim();
+    if (qTok && qTok.length >= 24) {
+      rawToken = qTok;
+    } else {
+      const cookies = parseCookies(request.headers.get('Cookie') || '');
+      rawToken = cookies.uno_live_token || '';
+    }
   }
   if (!rawToken || rawToken.length < 24) return null;
 
@@ -307,11 +340,14 @@ export class LiveSessionCoordinator {
         sessionId: body.sessionId,
         userId: body.userId,
         status: 'provisioning',
+        engineMode: normalizeEngineMode(body.engineMode),
         rvcEnabled: Boolean(body.rvcEnabled),
-        ratePerMin: Number(body.ratePerMin || 2),
-        rateBase: Number(body.rateBase || 2),
-        rateRvc: Number(body.rateRvc || 3),
-        estCostPerMin: Number(body.estCostPerMin || 0.45),
+        ratePerMin: Number(body.ratePerMin || 3),
+        rateFaceswap: Number(body.rateFaceswap || 2),
+        ratePersona: Number(body.ratePersona || 3),
+        rateVip: Number(body.rateVip || 6),
+        rateRvcAddon: Number(body.rateRvcAddon || 1),
+        estCostPerMin: Number(body.estCostPerMin || 0.48),
         podId: body.podId || '',
         podEndpoint: body.podEndpoint || '',
         workerSecret: body.workerSecret || '',
@@ -405,19 +441,28 @@ export class LiveSessionCoordinator {
       if (state.status === 'ended') {
         return jsonRes(409, { ok: false, error: 'ห้องไลฟ์สดจบแล้ว' });
       }
+      if (body.engineMode) {
+        state.engineMode = normalizeEngineMode(body.engineMode);
+      }
       if (typeof body.rvcEnabled === 'boolean') {
         state.rvcEnabled = body.rvcEnabled;
-        state.ratePerMin = state.rvcEnabled ? state.rateRvc : state.rateBase;
       }
+      const modeBase =
+        state.engineMode === 'wan_vip'
+          ? Number(state.rateVip || 6)
+          : state.engineMode === 'personalive'
+            ? Number(state.ratePersona || 3)
+            : Number(state.rateFaceswap || 2);
+      state.ratePerMin = modeBase + (state.rvcEnabled ? Number(state.rateRvcAddon || 1) : 0);
       if (typeof body.rtmpActive === 'boolean') {
         state.rtmpActive = body.rtmpActive;
       }
       state.lastHeartbeatAt = now;
       await this.saveState(state);
       await this.env.DB.prepare(
-        'UPDATE live_sessions SET rvc_enabled = ?, rate_per_min = ?, last_heartbeat_at = ? WHERE id = ?'
+        'UPDATE live_sessions SET engine_mode = ?, rvc_enabled = ?, rate_per_min = ?, last_heartbeat_at = ? WHERE id = ?'
       )
-        .bind(state.rvcEnabled ? 1 : 0, state.ratePerMin, now, state.sessionId)
+        .bind(state.engineMode || 'personalive', state.rvcEnabled ? 1 : 0, state.ratePerMin, now, state.sessionId)
         .run();
       return jsonRes(200, { ok: true, state });
     }
@@ -649,6 +694,18 @@ export default {
           headers: { 'Content-Type': 'text/x-python; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
+      if (pathname === '/api/gpu-personalive-runner.py' && request.method === 'GET') {
+        return new Response(GPU_PERSONALIVE_RUNNER_PY, {
+          status: 200,
+          headers: { 'Content-Type': 'text/x-python; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      if (pathname === '/api/gpu-editalive-runner.py' && request.method === 'GET') {
+        return new Response(GPU_EDITALIVE_RUNNER_PY, {
+          status: 200,
+          headers: { 'Content-Type': 'text/x-python; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
       if (pathname === '/api/gpu-worker-bundle.py' && request.method === 'GET') {
         return new Response(GPU_SERVER_PY, {
           status: 200,
@@ -668,6 +725,7 @@ export default {
           env,
           action: String(body.action || 'status'),
           podIdOverride: String(body.podId || ''),
+          engineMode: String(body.engineMode || 'personalive'),
         });
         return jsonRes(200, res);
       }
@@ -680,10 +738,13 @@ export default {
         return jsonRes(200, {
           ok: true,
           service: 'uno-live-avatar-studio',
+          version: '3.0.0',
           domain: OFFICIAL_ORIGIN,
           rates: {
-            baseCreditsPerMin: Number(settings.rateBasePerMin || 2),
-            rvcCreditsPerMin: Number(settings.rateRvcPerMin || 3),
+            faceswapCreditsPerMin: Number(settings.rateBasePerMin || 2),
+            personaliveCreditsPerMin: Number(settings.ratePersonaPerMin || 3),
+            wanVipCreditsPerMin: Number(settings.rateVipPerMin || 6),
+            rvcAddonPerMin: Number(settings.rateRvcAddonPerMin || 1),
           },
           gpuConfigured: Boolean(settings.warmPodUrl || settings.runpodApiKey),
           stripeConfigured: Boolean(settings.stripeSecretKey),
@@ -697,11 +758,15 @@ export default {
           ok: true,
           rates: {
             basePerMin: Number(settings.rateBasePerMin || 2),
+            personaPerMin: Number(settings.ratePersonaPerMin || 3),
+            vipPerMin: Number(settings.rateVipPerMin || 6),
+            rvcAddonPerMin: Number(settings.rateRvcAddonPerMin || 1),
             rvcPerMin: Number(settings.rateRvcPerMin || 3),
             welcomeBonusCredits: Number(settings.welcomeBonusCredits ?? 6),
           },
           gpuReady: Boolean(settings.warmPodUrl || settings.runpodApiKey),
           stripeReady: Boolean(settings.stripeSecretKey),
+          engineTiers: ENGINE_TIERS,
           packages: CREDIT_PACKAGES,
           characters: CHARACTER_PRESETS,
           scenes: STUDIO_SCENES,
@@ -892,7 +957,7 @@ export default {
 
         const body = await request.json().catch(() => ({}));
         const kind = body.kind === 'scene' ? 'scene' : 'character';
-        const mode = body.mode === 'liveportrait' ? 'liveportrait' : 'faceswap';
+        const mode = normalizeEngineMode(body.mode);
         const name = String(body.name || (kind === 'scene' ? 'ฉากสตูดิโอของฉัน' : 'นางแบบของฉัน'))
           .trim()
           .slice(0, 48);
@@ -1042,11 +1107,9 @@ export default {
         const body = await request.json().catch(() => ({}));
         const settings = await getSettings(env.DB, env);
 
-        const engineMode = body.engineMode === 'liveportrait' ? 'liveportrait' : 'faceswap';
+        const engineMode = normalizeEngineMode(body.engineMode);
         const rvcEnabled = Boolean(body.rvcEnabled);
-        const rateBase = Number(settings.rateBasePerMin || 2);
-        const rateRvc = Number(settings.rateRvcPerMin || 3);
-        const ratePerMin = rvcEnabled ? rateRvc : rateBase;
+        const ratePerMin = computeSessionRatePerMin(engineMode, rvcEnabled, settings);
         const minRequiredCredits = ratePerMin * 2;
 
         if (Number(user.credits) < minRequiredCredits) {
@@ -1055,7 +1118,7 @@ export default {
             code: 'INSUFFICIENT_CREDITS',
             requiredCredits: minRequiredCredits,
             currentCredits: user.credits,
-            error: `ต้องมีเครดิตอย่างน้อย ${minRequiredCredits} เครดิต (สำหรับไลฟ์ 2 นาทีแรก) กรุณาเติมเครดิตก่อนเริ่มไลฟ์สดครับ`,
+            error: `โหมดที่เลือกใช้อัตรา ${ratePerMin} เครดิต/นาที ต้องมีเครดิตอย่างน้อย ${minRequiredCredits} เครดิต (สำหรับ 2 นาทีแรก) กรุณาเติมเครดิตก่อนเริ่มไลฟ์สดครับ`,
           });
         }
 
@@ -1077,11 +1140,14 @@ export default {
         const sessionId = `liv_${now.toString(36)}_${randomHex(5)}`;
         const obsToken = randomHex(18);
         const workerSecret = settings.workerSharedSecret;
-        const characterId = String(body.characterId || 'preset_praew');
+        const characterId = String(body.characterId || 'preset_nana');
         const bgSceneId = String(body.bgSceneId || 'modern_shelf');
         const beautyLevel = Math.min(100, Math.max(0, Number(body.beautyLevel ?? 75)));
+        const vipPrompt = String(body.vipPrompt || 'Best quality.').slice(0, 240);
+        const vipCameraSelf = Boolean(body.vipCameraSelf);
         const rvcVoiceId = String(body.rvcVoiceId || 'thai_sweet_host');
         const rtmpTargets = Array.isArray(body.rtmpTargets) ? body.rtmpTargets.slice(0, 3) : [];
+        const sessionMetaJson = JSON.stringify({ rtmpTargets, vipPrompt, vipCameraSelf });
 
         const sessionRecord = {
           id: sessionId,
@@ -1093,6 +1159,7 @@ export default {
           db: env.DB,
           settings,
           env,
+          engineMode,
           session: sessionRecord,
           callbackOrigin: url.origin,
         });
@@ -1124,7 +1191,7 @@ export default {
             rvcEnabled ? 1 : 0,
             rvcVoiceId,
             ratePerMin,
-            JSON.stringify(rtmpTargets),
+            sessionMetaJson,
             podRes.podId,
             podRes.podEndpoint,
             obsToken,
@@ -1141,10 +1208,13 @@ export default {
           body: JSON.stringify({
             sessionId,
             userId: user.id,
+            engineMode,
             rvcEnabled,
             ratePerMin,
-            rateBase,
-            rateRvc,
+            rateFaceswap: Number(settings.rateBasePerMin || 2),
+            ratePersona: Number(settings.ratePersonaPerMin || 3),
+            rateVip: Number(settings.rateVipPerMin || 6),
+            rateRvcAddon: Number(settings.rateRvcAddonPerMin || 1),
             estCostPerMin: podRes.estCostPerMin,
             podId: podRes.podId,
             podEndpoint: podRes.podEndpoint,
@@ -1161,11 +1231,15 @@ export default {
             id: sessionId,
             status: initStatus,
             podMode: podRes.mode,
+            tier: podRes.tier || resolvePodTier(engineMode),
+            gpuTypeId: podRes.gpuTypeId || '',
             ready: podRes.ready,
             engineMode,
             characterId,
             bgSceneId,
             beautyLevel,
+            vipPrompt,
+            vipCameraSelf,
             rvcEnabled,
             rvcVoiceId,
             ratePerMin,
@@ -1186,8 +1260,12 @@ export default {
         if (!sess) return jsonRes(404, { ok: false, error: 'ไม่พบห้องไลฟ์สดนี้' });
 
         let gpuReady = sess.status === 'ready' || sess.status === 'live';
+        let bootStage = '';
+        let gpuName = '';
         if (!gpuReady && sess.status === 'provisioning' && sess.pod_endpoint) {
           const health = await checkGpuWorkerHealth(sess.pod_endpoint, sess.worker_secret);
+          bootStage = String(health.stage || '');
+          gpuName = String(health.gpu_name || '');
           if (health.ok) {
             gpuReady = true;
             await env.DB.prepare(`UPDATE live_sessions SET status = 'ready' WHERE id = ? AND status = 'provisioning'`)
@@ -1203,9 +1281,12 @@ export default {
         return jsonRes(200, {
           ok: true,
           gpuReady,
+          bootStage,
+          gpuName,
           session: {
             id: sess.id,
             status: doJson.state?.status === 'ended' ? 'ended' : (gpuReady && sess.status === 'provisioning' ? 'ready' : sess.status),
+            engineMode: doJson.state?.engineMode || sess.engine_mode,
             billedMinutes: doJson.state?.billedMinutes || sess.billed_minutes,
             creditsCharged: doJson.state?.creditsCharged || sess.credits_charged,
             ratePerMin: doJson.state?.ratePerMin || sess.rate_per_min,
@@ -1263,7 +1344,17 @@ export default {
           return jsonRes(markRes.status, { ok: false, error: markData.error || 'เครดิตไม่เพียงพอ' });
         }
 
-        // Push initial room configuration (character, studio scene, beauty, RVC, RTMP) immediately
+        let parsedMeta = { rtmpTargets: [], vipPrompt: 'Best quality.', vipCameraSelf: false };
+        try {
+          const rawParsed = JSON.parse(sess.rtmp_targets_json || '[]');
+          if (Array.isArray(rawParsed)) {
+            parsedMeta.rtmpTargets = rawParsed;
+          } else if (rawParsed && typeof rawParsed === 'object') {
+            parsedMeta = { ...parsedMeta, ...rawParsed };
+          }
+        } catch {}
+
+        // Push initial room configuration (character, studio scene, beauty, VIP prompt, RVC, RTMP) immediately
         try {
           upstreamWs.send(
             JSON.stringify({
@@ -1275,9 +1366,11 @@ export default {
                 bgSceneId: sess.bg_scene_id,
                 bgSceneDataUrl: customSceneData,
                 beautyLevel: sess.beauty_level,
+                vipPrompt: parsedMeta.vipPrompt || 'Best quality.',
+                vipCameraSelf: Boolean(parsedMeta.vipCameraSelf),
                 rvcEnabled: Boolean(sess.rvc_enabled),
                 rvcVoiceId: sess.rvc_voice_id,
-                rtmpTargets: JSON.parse(sess.rtmp_targets_json || '[]'),
+                rtmpTargets: Array.isArray(parsedMeta.rtmpTargets) ? parsedMeta.rtmpTargets : [],
               },
             })
           );
@@ -1417,16 +1510,26 @@ export default {
           return jsonRes(404, { ok: false, error: 'ห้องไลฟ์สดสิ้นสุดแล้ว' });
         }
 
-        const engineMode = body.engineMode || sess.engine_mode;
+        let prevMeta = { rtmpTargets: [], vipPrompt: 'Best quality.', vipCameraSelf: false };
+        try {
+          const rp = JSON.parse(sess.rtmp_targets_json || '[]');
+          if (Array.isArray(rp)) prevMeta.rtmpTargets = rp;
+          else if (rp && typeof rp === 'object') prevMeta = { ...prevMeta, ...rp };
+        } catch {}
+
+        const engineMode = normalizeEngineMode(body.engineMode || sess.engine_mode);
         const characterId = body.characterId || sess.character_id;
         const bgSceneId = body.bgSceneId || sess.bg_scene_id;
         const beautyLevel = body.beautyLevel !== undefined ? Number(body.beautyLevel) : sess.beauty_level;
+        const vipPrompt = body.vipPrompt !== undefined ? String(body.vipPrompt || 'Best quality.').slice(0, 240) : prevMeta.vipPrompt;
+        const vipCameraSelf = body.vipCameraSelf !== undefined ? Boolean(body.vipCameraSelf) : Boolean(prevMeta.vipCameraSelf);
         const rvcEnabled = body.rvcEnabled !== undefined ? Boolean(body.rvcEnabled) : Boolean(sess.rvc_enabled);
         const rvcVoiceId = body.rvcVoiceId || sess.rvc_voice_id;
         const rtmpTargets = Array.isArray(body.rtmpTargets)
           ? body.rtmpTargets.slice(0, 3)
-          : JSON.parse(sess.rtmp_targets_json || '[]');
+          : (Array.isArray(prevMeta.rtmpTargets) ? prevMeta.rtmpTargets : []);
         const rtmpActive = Boolean(body.rtmpActive);
+        const nextMetaJson = JSON.stringify({ rtmpTargets, vipPrompt, vipCameraSelf });
 
         await env.DB.prepare(
           `UPDATE live_sessions
@@ -1441,7 +1544,7 @@ export default {
             beautyLevel,
             rvcEnabled ? 1 : 0,
             rvcVoiceId,
-            JSON.stringify(rtmpTargets),
+            nextMetaJson,
             sessionId
           )
           .run();
@@ -1456,6 +1559,8 @@ export default {
           bgSceneId,
           bgSceneDataUrl: customSceneData,
           beautyLevel,
+          vipPrompt,
+          vipCameraSelf,
           rvcEnabled,
           rvcVoiceId,
           rtmpTargets,
@@ -1465,7 +1570,7 @@ export default {
         const doStub = env.LIVE_ROOM.get(env.LIVE_ROOM.idFromName(sessionId));
         const doRes = await doStub.fetch('https://do/update-config', {
           method: 'POST',
-          body: JSON.stringify({ rvcEnabled, rtmpActive }),
+          body: JSON.stringify({ engineMode, rvcEnabled, rtmpActive }),
         });
         const doData = await doRes.json();
 

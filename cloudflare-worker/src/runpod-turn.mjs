@@ -1,9 +1,8 @@
-// RunPod GPU Pod Orchestrator & WebRTC STUN/TURN Credential Service
+// RunPod Multi-Tier GPU Pod Orchestrator & WebRTC STUN/TURN Service (HyperReal v3.0)
 // Supports:
-//   1. Instant Warm Pod Pool (0.3s attach, multi-session up to 2-3 rooms per card)
-//   2. Reusable Cached Pod Auto-Resume / Auto-Stop (10-15s wake, $0/s compute when idle)
-//   3. Dynamic On-Demand Pod Provisioning / Auto-Terminate (NVIDIA L4 / RTX 4090)
-//   4. Cloudflare Realtime TURN + Custom Coturn + STUN fallback for Thai 4G/5G CGNAT
+//   - Standard Tier (24GB: RTX 4090 / L40S / L4) -> PersonaLive 3D Diffusion + HyperSwap 256 Pro
+//   - VIP Full-Body Tier (48-80GB: L40S / H100 / A100-80GB) -> EditaLive + Wan2.2-Animate-14B (133 Joints)
+//   - Automatic Worldwide GPU Failover + 3-Minute Warm Reuse Window + $0.00/hr Auto-Terminate
 
 import { GPU_SUPERVISOR_B64 } from './gpu-bundle.mjs';
 
@@ -12,17 +11,31 @@ const WORKER_DIRECT_ORIGIN = 'https://uno-live-avatar-studio.arunsuprom4.workers
 
 export const GPU_COST_ESTIMATES_THB_PER_MIN = {
   'NVIDIA L4': 0.42,
-  'NVIDIA GeForce RTX 4090': 0.52,
-  'NVIDIA RTX 4000 Ada Generation': 0.20,
+  'NVIDIA GeForce RTX 4090': 0.48,
+  'NVIDIA RTX A5000': 0.30,
+  'NVIDIA RTX 4000 Ada Generation': 0.22,
   'NVIDIA L40S': 0.64,
+  'NVIDIA RTX 6000 Ada Generation': 0.88,
+  'NVIDIA A100 80GB PCIe': 1.12,
+  'NVIDIA A100-SXM4-80GB': 1.24,
+  'NVIDIA H100 PCIe': 1.45,
+  'NVIDIA H100 80GB HBM3': 1.78,
 };
 
-export function estimateGpuCostPerMin(gpuType = 'NVIDIA L4', cloudType = 'SECURE', sharedDivisor = 1) {
-  let base = GPU_COST_ESTIMATES_THB_PER_MIN[gpuType] || 0.45;
-  if (cloudType === 'COMMUNITY' && gpuType === 'NVIDIA GeForce RTX 4090') {
-    base = 0.24;
+export function resolvePodTier(engineMode = 'faceswap') {
+  const m = String(engineMode || 'faceswap').trim().toLowerCase();
+  if (m === 'wan_vip' || m === 'editalive' || m === 'vip' || m === 'wan_animate') {
+    return 'vip';
   }
-  const turnAndBuffer = 0.06; // TURN relay + spin-up buffer in THB/min
+  return 'standard';
+}
+
+export function estimateGpuCostPerMin(gpuType = 'NVIDIA GeForce RTX 4090', cloudType = 'SECURE', sharedDivisor = 1) {
+  let base = GPU_COST_ESTIMATES_THB_PER_MIN[gpuType] || 0.48;
+  if (cloudType === 'COMMUNITY' && gpuType === 'NVIDIA GeForce RTX 4090') {
+    base = 0.34;
+  }
+  const turnAndBuffer = 0.06;
   return Number(((base / Math.max(1, sharedDivisor)) + turnAndBuffer).toFixed(3));
 }
 
@@ -54,7 +67,7 @@ export async function generateIceServers(settings, env) {
         }
       }
     } catch {
-      // Fallback gracefully to custom TURN or STUN
+      // Fallback gracefully
     }
   }
 
@@ -78,7 +91,7 @@ async function runpodGraphql(apiKey, query, variables = {}) {
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
-      'User-Agent': 'Mozilla/5.0 (compatible; UNO-Live-Avatar/1.0)',
+      'User-Agent': 'Mozilla/5.0 (compatible; UNO-Live-Avatar/3.0)',
     },
     body: JSON.stringify({ query, variables }),
   });
@@ -113,33 +126,44 @@ export async function checkGpuWorkerHealth(endpointUrl, workerSecret = '') {
   }
 }
 
-export async function provisionOrAttachGpuPod({ db, settings, env, session, callbackOrigin }) {
+export async function provisionOrAttachGpuPod({ db, settings, env, session, engineMode = 'personalive', callbackOrigin }) {
   const apiKey = (settings.runpodApiKey || env.RUNPOD_API_KEY || '').trim();
   const sharedSecret = (settings.workerSharedSecret || env.WORKER_SHARED_SECRET || session.worker_secret || '').trim();
-  const maxSessions = Math.max(1, Number(settings.maxSessionsPerPod || 3));
+  const targetTier = resolvePodTier(engineMode);
+  const maxSessions = targetTier === 'vip' ? 1 : Math.max(1, Number(settings.maxSessionsPerPod || 2));
   const graceMs = Math.max(30, Number(settings.idleGraceSeconds ?? 180)) * 1000;
 
-  // 1. Check Explicit Warm Pod Endpoint first (instant <300ms attach, supports multi-session sharing)
+  // 1. Check Explicit Warm Pod Endpoint first (if tier-compatible)
   const warmUrl = (settings.warmPodUrl || '').trim().replace(/\/+$/, '');
   if (warmUrl) {
     const health = await checkGpuWorkerHealth(warmUrl, sharedSecret);
     const activeCount = Number(health.active_sessions || 0);
-    if (health.ok && activeCount < maxSessions) {
+    const tierCompatible = targetTier === 'vip' ? Boolean(health.wan_vip_loaded || health.tier === 'vip') : true;
+    if (health.ok && tierCompatible && activeCount < maxSessions) {
       return {
         ok: true,
         mode: 'warm_pod',
+        tier: targetTier,
         podId: 'warm_shared',
         podEndpoint: warmUrl,
         ready: true,
-        estCostPerMin: estimateGpuCostPerMin(settings.gpuTypeId, settings.cloudType, Math.max(1, activeCount + 1)),
+        estCostPerMin: estimateGpuCostPerMin(
+          targetTier === 'vip' ? 'NVIDIA L40S' : 'NVIDIA GeForce RTX 4090',
+          settings.cloudType,
+          Math.max(1, activeCount + 1)
+        ),
       };
     }
   }
 
-  // 1B. Check Multi-Room Shareable Active Pods OR 3-Minute Grace-Warm Pods in D1!
+  // 1B. Check Multi-Room Shareable Active Pods OR 3-Minute Grace-Warm Pods in D1 (Tier-Matched!)
   if (db) {
     try {
       const graceCutoff = Date.now() - graceMs;
+      const tierSql =
+        targetTier === 'vip'
+          ? `AND engine_mode = 'wan_vip'`
+          : `AND engine_mode IN ('faceswap', 'personalive', 'liveportrait')`;
       const candRows = await db
         .prepare(
           `SELECT pod_id, pod_endpoint,
@@ -147,6 +171,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
                   MAX(CASE WHEN status = 'provisioning' THEN 1 ELSE 0 END) AS is_booting
            FROM live_sessions
            WHERE pod_id != '' AND pod_id != 'warm_shared'
+             ${tierSql}
              AND (status IN ('provisioning', 'ready', 'live') OR ended_at > ?)
            GROUP BY pod_id, pod_endpoint
            ORDER BY active_cnt DESC, MAX(started_at) DESC
@@ -161,28 +186,41 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
 
         const health = await checkGpuWorkerHealth(row.pod_endpoint, sharedSecret);
         if (health.ok && Number(health.active_sessions || 0) < maxSessions) {
-          return {
-            ok: true,
-            mode: 'shared_gpu_pool',
-            podId: row.pod_id,
-            podEndpoint: row.pod_endpoint,
-            ready: true,
-            estCostPerMin: estimateGpuCostPerMin(settings.gpuTypeId, settings.cloudType, Math.max(1, activeCnt + 1)),
-          };
+          const tierOk = targetTier === 'vip' ? Boolean(health.wan_vip_loaded || health.tier === 'vip') : true;
+          if (tierOk) {
+            return {
+              ok: true,
+              mode: 'shared_gpu_pool',
+              tier: targetTier,
+              podId: row.pod_id,
+              podEndpoint: row.pod_endpoint,
+              ready: true,
+              estCostPerMin: estimateGpuCostPerMin(
+                targetTier === 'vip' ? 'NVIDIA L40S' : 'NVIDIA GeForce RTX 4090',
+                settings.cloudType,
+                Math.max(1, activeCnt + 1)
+              ),
+            };
+          }
         }
-        if (Number(row.is_booting) === 1 && activeCnt > 0) {
+        if (Number(row.is_booting) === 1 && activeCnt > 0 && activeCnt < maxSessions) {
           return {
             ok: true,
             mode: 'shared_booting_pod',
+            tier: targetTier,
             podId: row.pod_id,
             podEndpoint: row.pod_endpoint,
             ready: false,
-            estCostPerMin: estimateGpuCostPerMin(settings.gpuTypeId, settings.cloudType, Math.max(1, activeCnt + 1)),
+            estCostPerMin: estimateGpuCostPerMin(
+              targetTier === 'vip' ? 'NVIDIA L40S' : 'NVIDIA GeForce RTX 4090',
+              settings.cloudType,
+              Math.max(1, activeCnt + 1)
+            ),
           };
         }
       }
     } catch {
-      // Proceed cleanly to fresh pod launch if D1 lookup fails
+      // Proceed cleanly to fresh pod launch
     }
   }
 
@@ -196,8 +234,8 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
 
   const port = Number(settings.gpuWorkerPort || 8765);
 
-  // 2. Resume Reusable Cached Pod if explicitly configured
-  const reusablePodId = (settings.reusablePodId || '').trim();
+  // 2. Resume Reusable Cached Pod if configured (Standard tier only)
+  const reusablePodId = targetTier === 'standard' ? (settings.reusablePodId || '').trim() : '';
   if (reusablePodId) {
     try {
       const infoData = await runpodGraphql(
@@ -230,6 +268,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
         return {
           ok: true,
           mode: 'reusable_pod',
+          tier: targetTier,
           podId: reusablePodId,
           podEndpoint: endpoint,
           ready: Boolean(health.ok),
@@ -237,19 +276,23 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
         };
       }
     } catch {
-      // Host machine GPU may be occupied; fall through seamlessly to Worldwide On-Demand Pod!
+      // Host occupied -> fall through seamlessly to Worldwide On-Demand Pod!
     }
   }
 
   // 3. Spin up Standalone On-Demand GPU Pod on ANY Free Worldwide GPU (Zero Host Lock-In!)
-  const primaryGpu = settings.gpuTypeId || 'NVIDIA L4';
-  const primaryCloud = settings.cloudType || 'SECURE';
-  const imageName = (settings.dockerImage || 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04').trim();
+  const rawImage =
+    targetTier === 'vip'
+      ? (settings.vipDockerImage || settings.dockerImage || 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04')
+      : (settings.dockerImage || 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04');
+  const imageName = String(rawImage).trim();
   const isPrebakedImage = /uno-live-avatar/i.test(imageName);
   const networkVolumeId = (settings.networkVolumeId || '').trim();
-  // Use volumeInGb = 0 for stateless on-demand pods so $0.00 volume storage is ever billed & zero host lock-in!
   const volumeInGb = networkVolumeId ? 0 : (isPrebakedImage ? 0 : Number(settings.volumeInGb || 0));
-  const containerDiskInGb = isPrebakedImage ? 25 : Math.max(40, Number(settings.containerDiskInGb || 40));
+  const containerDiskInGb =
+    targetTier === 'vip'
+      ? (isPrebakedImage ? 40 : 90)
+      : (isPrebakedImage ? 30 : Math.max(50, Number(settings.containerDiskInGb || 50)));
 
   const podFetchOrigin = settings.workerDirectOrigin || WORKER_DIRECT_ORIGIN || callbackOrigin;
   const bootstrapCmd = isPrebakedImage
@@ -262,19 +305,36 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
     { key: 'UNO_SESSION_ID', value: session.id },
     { key: 'UNO_WORKER_SECRET', value: sharedSecret },
     { key: 'UNO_PORT', value: String(port) },
+    { key: 'UNO_TIER', value: targetTier },
+    { key: 'UNO_PRELOAD_PERSONALIVE', value: '1' },
   ];
   if (!isPrebakedImage) {
     envVars.push({ key: 'UNO_BOOT', value: GPU_SUPERVISOR_B64 });
   }
 
-  const candidates = [
-    { gpuTypeId: primaryGpu, cloudType: primaryCloud },
-    { gpuTypeId: 'NVIDIA L4', cloudType: 'SECURE' },
-    { gpuTypeId: 'NVIDIA L4', cloudType: 'COMMUNITY' },
-    { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'SECURE' },
-    { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'COMMUNITY' },
-    { gpuTypeId: 'NVIDIA L40S', cloudType: 'SECURE' },
-  ];
+  const candidates =
+    targetTier === 'vip'
+      ? [
+          { gpuTypeId: 'NVIDIA L40S', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA L40S', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA RTX 6000 Ada Generation', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX 6000 Ada Generation', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA H100 PCIe', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA H100 PCIe', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA H100 80GB HBM3', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA A100-SXM4-80GB', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA A100 80GB PCIe', cloudType: 'SECURE' },
+        ]
+      : [
+          // RTX 4090 24GB delivers ~2.2x faster PersonaLive 3D UNet FP16 inference than L4!
+          { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA L40S', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA L4', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA L4', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA RTX A5000', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX A5000', cloudType: 'COMMUNITY' },
+        ];
 
   let lastErr = '';
   const tried = new Set();
@@ -288,10 +348,10 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
       gpuCount: 1,
       volumeInGb,
       containerDiskInGb,
-      minVcpuCount: 4,
-      minMemoryInGb: 16,
+      minVcpuCount: targetTier === 'vip' ? 8 : 4,
+      minMemoryInGb: targetTier === 'vip' ? 48 : 20,
       gpuTypeId: cand.gpuTypeId,
-      name: `uno-live-${session.id.slice(0, 8)}`,
+      name: `uno-live-${targetTier}-${session.id.slice(0, 6)}`,
       imageName,
       dockerArgs: bootstrapCmd,
       ports: `${port}/http`,
@@ -321,6 +381,8 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, call
         return {
           ok: true,
           mode: 'ondemand_pod',
+          tier: targetTier,
+          gpuTypeId: cand.gpuTypeId,
           podId: newPodId,
           podEndpoint: buildPodProxyOrigin(newPodId, port),
           ready: false,
@@ -343,7 +405,6 @@ export async function releaseGpuPodIfIdle({ db, settings, env, podId, podEndpoin
     return { released: false, reason: 'warm_pool_keepalive' };
   }
 
-  // Check if any OTHER active session is sharing this same podId right now!
   const otherActive = await db
     .prepare(
       `SELECT COUNT(*) AS cnt FROM live_sessions
@@ -353,7 +414,6 @@ export async function releaseGpuPodIfIdle({ db, settings, env, podId, podEndpoin
     .first();
 
   if (Number(otherActive?.cnt || 0) > 0) {
-    // Only clean up the specific ended sessionId on the shared GPU worker, NOT other live rooms!
     if (podEndpoint && sessionId) {
       await fetch(`${podEndpoint.replace(/\/+$/, '')}/session/cleanup`, {
         method: 'POST',
@@ -367,7 +427,6 @@ export async function releaseGpuPodIfIdle({ db, settings, env, podId, podEndpoin
     return { released: false, reason: 'shared_active_sessions' };
   }
 
-  // Also verify no new session attached within the last few seconds via /health
   if (podEndpoint) {
     const health = await checkGpuWorkerHealth(podEndpoint, workerSecret);
     if (health.ok && Number(health.active_sessions || 0) > 0) {
@@ -427,7 +486,7 @@ export async function pushGpuSessionUpdate(podEndpoint, workerSecret, sessionId,
   }
 }
 
-export async function controlReusablePod({ settings, env, action = 'status', podIdOverride = '' }) {
+export async function controlReusablePod({ settings, env, action = 'status', podIdOverride = '', engineMode = 'personalive' }) {
   const apiKey = (settings.runpodApiKey || env.RUNPOD_API_KEY || '').trim();
   let podId = (podIdOverride || settings.reusablePodId || '').trim();
   const port = Number(settings.gpuWorkerPort || 8765);
@@ -476,12 +535,21 @@ export async function controlReusablePod({ settings, env, action = 'status', pod
     const fresh = await provisionOrAttachGpuPod({
       settings: { ...settings, warmPodUrl: '', reusablePodId: '' },
       env,
+      engineMode,
       session: { id: 'warmpool', worker_secret: sharedSecret },
       callbackOrigin: WORKER_DIRECT_ORIGIN,
     });
     if (!fresh.ok) return fresh;
     podId = fresh.podId;
-    return { ok: true, deployedFresh: true, podId, endpoint: fresh.podEndpoint };
+    return {
+      ok: true,
+      deployedFresh: true,
+      tier: fresh.tier,
+      gpuTypeId: fresh.gpuTypeId,
+      podId,
+      endpoint: fresh.podEndpoint,
+      workerSecret: sharedSecret,
+    };
   }
 
   if (!podId) {

@@ -1,56 +1,88 @@
-name: Build & Push All-in-One GPU Engine Image
+name: Build Standalone GPU Images (Standard 3D & VIP Full-Body)
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
     paths:
       - 'Dockerfile'
+      - 'Dockerfile.vip'
       - 'gpu-worker/**'
-      - 'cloudflare-worker/public/presets/**'
-      - 'cloudflare-worker/public/scenes/**'
       - '.github/workflows/build-gpu-engine.yml'
   workflow_dispatch:
+    inputs:
+      build_vip:
+        description: 'Also build ~38GB VIP Wan2.2-Animate-14B image'
+        required: false
+        default: 'false'
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  build-and-push:
+  build-standard-3d:
     runs-on: ubuntu-latest
     steps:
-      - name: Free GitHub Runner Disk Space (for CUDA + ONNX Models)
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
+      - name: Free GitHub Runner Disk Space (~110GB Free)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry (ghcr.io)
+      - name: Log in to GitHub Container Registry (GHCR)
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Normalize Image Repository Lowercase
-        id: meta
-        run: |
-          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "image=ghcr.io/${OWNER_LC}/uno-live-avatar-engine" >> "$GITHUB_OUTPUT"
-
-      - name: Build and Push All-in-One CUDA 12.4 Image
+      - name: Build & Push All-in-One Standard Image (PersonaLive 3D + HyperSwap Pro)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: true
           tags: |
-            ${{ steps.meta.outputs.image }}:latest
-            ${{ steps.meta.outputs.image }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-standard:v3.0
+            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-standard:latest
+
+  build-vip-wan:
+    if: ${{ github.event.inputs.build_vip == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free GitHub Runner Disk Space (~110GB Free)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.vip
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-vip:v3.0
+            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-vip:latest

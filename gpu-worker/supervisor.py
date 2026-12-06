@@ -10,7 +10,7 @@ import threading
 import time
 
 WORK_DIR = Path("/opt/uno-live")
-if Path("/workspace").exists():
+if Path("/workspace").exists() and os.environ.get("UNO_USE_WORKSPACE", "0") == "1":
     WORK_DIR = Path("/workspace/uno-live")
 TMP_DIR = WORK_DIR / "tmp"
 MODEL_DIR = WORK_DIR / "models"
@@ -18,13 +18,16 @@ PRESET_DIR = MODEL_DIR / "presets"
 SCENE_DIR = MODEL_DIR / "scenes"
 LOG_FILE = WORK_DIR / "boot.log"
 PORT = int(os.environ.get("UNO_PORT", "8765"))
+TIER = os.environ.get("UNO_TIER", "standard").strip().lower()  # "standard" | "vip"
+PRELOAD_PL = os.environ.get("UNO_PRELOAD_PERSONALIVE", "1").strip() not in ("0", "false", "no")
 ORIGIN = os.environ.get("UNO_LIVE_ORIGIN", "https://uno-live-avatar-studio.arunsuprom4.workers.dev").rstrip("/")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 STATUS = {
     "ok": False,
     "installing": True,
-    "stage": "starting_supervisor",
+    "tier": TIER,
+    "stage": "starting_supervisor_v3",
     "error": "",
     "started_at": int(time.time()),
 }
@@ -42,7 +45,7 @@ def log_line(msg: str) -> None:
         f.write(line)
 
 
-def tail_log(lines: int = 30) -> str:
+def tail_log(lines: int = 35) -> str:
     if not LOG_FILE.exists():
         return ""
     return "".join(LOG_FILE.read_text("utf-8", errors="replace").splitlines(True)[-lines:])
@@ -55,7 +58,7 @@ class BootHealthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         payload = dict(STATUS)
-        payload["log_tail"] = tail_log(30)
+        payload["log_tail"] = tail_log(35)
         body = json.dumps(payload).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -115,35 +118,39 @@ def main() -> None:
     for d in (WORK_DIR, TMP_DIR, MODEL_DIR, PRESET_DIR, SCENE_DIR):
         d.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(TMP_DIR)
+    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
 
     httpd = start_health_server()
-    log_line(f"HyperReal v2.0 bootstrap listening on 0.0.0.0:{PORT}")
+    log_line(f"HyperReal v3.0 ({TIER}) bootstrap listening on 0.0.0.0:{PORT}")
 
     try:
-        if not shutil.which("ffmpeg") or not shutil.which("curl"):
-            STATUS["stage"] = "installing_system_ffmpeg"
+        if not shutil.which("ffmpeg") or not shutil.which("curl") or not shutil.which("git"):
+            STATUS["stage"] = "installing_system_tools"
             deb_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
             run_cmd(["apt-get", "update", "-qq"], env=deb_env)
             run_cmd(
-                ["apt-get", "install", "-y", "--no-install-recommends", "ffmpeg", "curl", "ca-certificates", "libgl1", "libglib2.0-0", "libgomp1"],
+                [
+                    "apt-get",
+                    "install",
+                    "-y",
+                    "--no-install-recommends",
+                    "ffmpeg",
+                    "curl",
+                    "git",
+                    "ca-certificates",
+                    "libgl1",
+                    "libglib2.0-0",
+                    "libgomp1",
+                ],
                 env=deb_env,
             )
 
-        # Pure wheel stack (zero Cython/insightface build — installs in ~18s if not pre-baked!)
-        try:
-            import cv2  # noqa: F401
-            import fastapi  # noqa: F401
-            import onnxruntime as _ort
+        pip_cache = WORK_DIR / "pipcache"
+        pip_cache.mkdir(parents=True, exist_ok=True)
+        pip_env = dict(os.environ, TMPDIR=str(TMP_DIR), PIP_CACHE_DIR=str(pip_cache))
 
-            has_wheels = "CUDAExecutionProvider" in _ort.get_available_providers()
-        except Exception:
-            has_wheels = False
-
-        if not has_wheels:
-            STATUS["stage"] = "installing_fast_wheels"
-            pip_cache = WORK_DIR / "pipcache"
-            pip_cache.mkdir(parents=True, exist_ok=True)
-            pip_env = dict(os.environ, TMPDIR=str(TMP_DIR), PIP_CACHE_DIR=str(pip_cache))
+        if TIER == "vip":
+            STATUS["stage"] = "installing_vip_wan_wheels"
             run_cmd(
                 [
                     sys.executable,
@@ -152,23 +159,87 @@ def main() -> None:
                     "install",
                     "--prefer-binary",
                     "numpy>=1.26.4,<2.0.0",
-                    "opencv-python-headless>=4.10.0.84",
+                    "opencv-python-headless>=4.9.0.80",
                     "scipy>=1.13.0",
                     "fastapi>=0.115.0",
                     "uvicorn[standard]>=0.32.0",
                     "websockets>=13.1",
                     "onnxruntime-gpu==1.24.4",
+                    "diffusers>=0.32.0",
+                    "transformers>=4.49.0",
+                    "accelerate>=1.2.0",
+                    "safetensors>=0.4.5",
+                    "huggingface_hub>=0.28.0",
+                    "hf_transfer",
+                    "sentencepiece>=0.2.0",
+                    "einops>=0.8.0",
+                    "easydict>=1.13",
+                    "decord>=0.6.0",
+                    "imageio[ffmpeg]>=2.34.0",
+                    "loguru>=0.7.2",
+                    "matplotlib>=3.8.0",
                 ],
                 env=pip_env,
             )
+        else:
+            STATUS["stage"] = "installing_standard_3d_wheels"
+            pkgs = [
+                "numpy>=1.26.4,<2.0.0",
+                "opencv-python-headless>=4.10.0.84",
+                "scipy>=1.13.0",
+                "fastapi>=0.115.0",
+                "uvicorn[standard]>=0.32.0",
+                "websockets>=13.1",
+                "onnxruntime-gpu==1.24.4",
+            ]
+            if PRELOAD_PL:
+                pkgs.extend(
+                    [
+                        "av",
+                        "diffusers==0.27.2",
+                        "transformers==4.38.2",
+                        "accelerate==0.30.1",
+                        "peft==0.10.0",
+                        "huggingface_hub==0.25.2",
+                        "hf_transfer",
+                        "omegaconf==2.3.0",
+                        "einops==0.8.0",
+                    ]
+                )
+            run_cmd([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *pkgs], env=pip_env)
 
-        STATUS["stage"] = "fetching_hyperreal_v2_engine"
+        STATUS["stage"] = "fetching_hyperreal_v3_engine"
         curl_download(f"{ORIGIN}/api/gpu-download-models.py", WORK_DIR / "download_models.py", force=True)
         curl_download(f"{ORIGIN}/api/gpu-hyperreal-engine.py", WORK_DIR / "hyperreal_engine.py", force=True)
+        curl_download(f"{ORIGIN}/api/gpu-personalive-runner.py", WORK_DIR / "personalive_runner.py", force=True)
+        curl_download(f"{ORIGIN}/api/gpu-editalive-runner.py", WORK_DIR / "editalive_wan_runner.py", force=True)
         curl_download(f"{ORIGIN}/api/gpu-worker-bundle.py", WORK_DIR / "server.py", force=True)
 
-        STATUS["stage"] = "verifying_11_sota_models"
+        STATUS["stage"] = "verifying_base_onnx_models"
         run_cmd([sys.executable, str(WORK_DIR / "download_models.py"), str(MODEL_DIR)])
+
+        if TIER == "vip":
+            STATUS["stage"] = "downloading_wan22_animate_14b_vip"
+            run_cmd(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(WORK_DIR)!r}); from pathlib import Path; "
+                    f"from editalive_wan_runner import ensure_editalive_assets; ensure_editalive_assets(Path({str(MODEL_DIR)!r}))",
+                ],
+                env=pip_env,
+            )
+        elif PRELOAD_PL:
+            STATUS["stage"] = "downloading_personalive_3d_weights"
+            run_cmd(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(WORK_DIR)!r}); from pathlib import Path; "
+                    f"from personalive_runner import ensure_personalive_assets; ensure_personalive_assets(Path({str(MODEL_DIR)!r}))",
+                ],
+                env=pip_env,
+            )
 
         STATUS["stage"] = "syncing_presets_and_scenes"
         for pid in ("preset_praew", "preset_nana", "preset_mintra", "preset_kin", "preset_airin_lp", "preset_luna_vtuber"):
@@ -183,7 +254,8 @@ def main() -> None:
                 pass
 
         ld_path = discover_cuda_ld_paths()
-        STATUS["stage"] = "launching_hyperreal_v2"
+        STATUS["stage"] = f"warming_gpu_vram_{TIER}"
+        log_line(f"Handing off port {PORT} to Uvicorn HyperReal v3.0 ({TIER}) ...")
         httpd.shutdown()
         httpd.server_close()
         httpd = None
@@ -191,13 +263,27 @@ def main() -> None:
 
         child_env = dict(os.environ)
         child_env["UNO_MODEL_DIR"] = str(MODEL_DIR)
+        child_env["UNO_TIER"] = TIER
         child_env["PYTHONPATH"] = f"{WORK_DIR}:{child_env.get('PYTHONPATH', '')}"
         if ld_path:
             child_env["LD_LIBRARY_PATH"] = ld_path + ":" + child_env.get("LD_LIBRARY_PATH", "")
 
         with open(LOG_FILE, "a", encoding="utf-8") as lf:
             uv_res = subprocess.run(
-                [sys.executable, "-m", "uvicorn", "server:app", "--app-dir", str(WORK_DIR), "--host", "0.0.0.0", "--port", str(PORT), "--workers", "1"],
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "server:app",
+                    "--app-dir",
+                    str(WORK_DIR),
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    str(PORT),
+                    "--workers",
+                    "1",
+                ],
                 cwd=str(WORK_DIR),
                 env=child_env,
                 stdout=lf,

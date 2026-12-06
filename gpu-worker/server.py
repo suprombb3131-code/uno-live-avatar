@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """
-U-NO Live Avatar Studio — Real-Time 30 FPS HyperReal v2.0 GPU Streaming Server
-Standalone Production Engine (Zero Runtime Install — Pre-Baked Docker Image Ready)
+U-NO Live Avatar Studio — Real-Time Multi-Tier 3D Skeletal & Diffusion GPU Server (v3.0)
+Standalone Production Engine (Pre-Baked Docker Image + Instant Worldwide GPU Attach)
 
-Modes:
-  - faceswap     : HyperSwap 256 FP16 + XSeg Hand/Product Shield + BiSeNet Contour
-                   + CIE-LAB Neck/Light Harmonizer + GPEN-256 + Halo-Free RVM Studio Matting
-  - liveportrait : Real 4-Network KwaiVGI Neural LivePortrait 512 SPADE Generator
-                   (Full Hair + Head + Neck + Outfit 1-Photo Reenactment + Optional Studio Matting)
+Unified 3-Tier Engine Architecture:
+  1. faceswap    (Standard 2 THB/min) : HyperSwap 256 FP16 + XSeg Hand/Product Occlusion Shield
+                                        + BiSeNet + CIE-LAB Neck Harmonizer + GPEN-256 + Halo-Free RVM
+  2. personalive (Standard 3 THB/min) : GVCLab/PersonaLive (CVPR 2026) 3D Canonical Pose-Guided
+                                        Streaming Diffusion (Zero rubber face distortion on 40° turns!
+                                        Synthesizes full 3D cheeks, hair, neck & shoulders + optional RVM)
+  3. wan_vip     (VIP Room 6 THB/min) : GVCLab/EditaLive + Wan2.2-Animate-14B + ViTPose-H 133-Joint
+                                        WholeBody Skeleton Retargeting + Flash-VAED + FP8 + Prompt Edit
 """
 from __future__ import annotations
 
@@ -23,11 +26,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import time
 from typing import Any
 
-# Preload CUDA 12 & cuDNN 9 shared libraries into RTLD_GLOBAL if running inside PyTorch/CUDA container
+# Preload CUDA 12 & cuDNN 9 shared libraries into RTLD_GLOBAL so ONNXRuntime-GPU & PyTorch share CUDA cleanly
 try:
     import torch
 
@@ -40,36 +42,29 @@ try:
                 except Exception:
                     pass
 except Exception:
-    pass
+    torch = None  # type: ignore[assignment]
 
 import cv2
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
-from scipy import signal as sp_signal
 
-try:
-    import av
-    from aiortc import MediaStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
-    from aiortc.contrib.media import MediaRelay
-
-    HAS_WEBRTC = True
-except Exception:
-    HAS_WEBRTC = False
-    MediaRelay = None
-
+from editalive_wan_runner import EditaLiveWanHub, EditaLiveWanSessionRunner
 from hyperreal_engine import CharacterProfile, HyperRealModelHub, OneEuroLandmarkFilter
+from personalive_runner import PersonaLiveHub, PersonaLiveSessionRunner
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-log = logging.getLogger("uno-gpu-live")
+log = logging.getLogger("uno-gpu-live-v3")
 
 MODEL_ROOT = Path(os.environ.get("UNO_MODEL_DIR", "/opt/uno-live/models"))
 if not MODEL_ROOT.exists() and Path("/workspace/uno-live/models").exists():
     MODEL_ROOT = Path("/workspace/uno-live/models")
 
 WORKER_SECRET = os.environ.get("UNO_WORKER_SECRET", "").strip()
+POD_TIER = os.environ.get("UNO_TIER", "standard").strip().lower()  # "standard" | "vip"
+PRELOAD_PERSONALIVE = os.environ.get("UNO_PRELOAD_PERSONALIVE", "1").strip() not in ("0", "false", "no")
 
-app = FastAPI(title="U-NO HyperReal Live Avatar GPU Engine", version="2.0.0")
+app = FastAPI(title="U-NO Multi-Tier 3D Live Avatar GPU Engine", version="3.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -78,7 +73,8 @@ app.add_middleware(
 )
 
 HUB = HyperRealModelHub(MODEL_ROOT)
-relay = MediaRelay() if HAS_WEBRTC else None
+PERSONALIVE_HUB = PersonaLiveHub(MODEL_ROOT)
+WAN_VIP_HUB = EditaLiveWanHub(MODEL_ROOT)
 LAST_ACTIVITY_TS: float = time.time()
 
 
@@ -88,14 +84,15 @@ def verify_secret(x_worker_secret: str | None) -> None:
 
 
 def decode_data_url_bgr(data_url: str | None) -> np.ndarray | None:
-    if not data_url or "," not in data_url:
+    if not data_url:
         return None
     try:
-        raw = base64.b64decode(data_url.split(",", 1)[1])
+        b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
+        raw = base64.b64decode(b64_part)
         arr = np.frombuffer(raw, dtype=np.uint8)
         return cv2.imdecode(arr, cv2.IMREAD_COLOR)
     except Exception as exc:
-        log.warning("Failed decoding data URL image: %s", exc)
+        log.warning("Failed decoding base64 image: %s", exc)
         return None
 
 
@@ -120,12 +117,23 @@ def load_or_generate_studio_scene(scene_id: str, width: int, height: int) -> np.
     return np.broadcast_to(bg, (height, width, 3)).copy()
 
 
+def normalize_engine_mode(mode: str | None) -> str:
+    m = (mode or "faceswap").strip().lower()
+    if m in ("liveportrait", "personalive", "diffusion_3d", "guava"):
+        return "personalive"
+    if m in ("wan_vip", "editalive", "vip", "wan_animate"):
+        return "wan_vip"
+    return "faceswap"
+
+
 @dataclasses.dataclass
 class SessionConfig:
     engine_mode: str = "faceswap"
     character_id: str = "preset_praew"
     bg_scene_id: str = "modern_shelf"
     beauty_level: int = 75
+    vip_prompt: str = "Best quality."
+    vip_camera_self: bool = False
     rvc_enabled: bool = False
     rvc_voice_id: str = "thai_sweet_host"
     rtmp_targets: list[str] = dataclasses.field(default_factory=list)
@@ -231,55 +239,59 @@ class RtmpBroadcaster:
 
 
 class LiveAvatarRoom:
-    """Per-session AI state: Temporal 1-Euro landmark stabilizer, LivePortrait neutral pose, RVM tensors, RTMP."""
+    """Per-session AI state across HyperSwap 256 Pro, PersonaLive 3D Diffusion, and VIP Wan-Animate."""
 
     def __init__(self, session_id: str) -> None:
         self.session_id = session_id
         self.config = SessionConfig()
         self.custom_profile: CharacterProfile | None = None
+        self.custom_char_rev: int = 0
         self.custom_bg_bgr: np.ndarray | None = None
         self.cached_bg: tuple[str, int, int, np.ndarray] | None = None
         self.lm_filter = OneEuroLandmarkFilter(min_cutoff=1.6, beta=0.045)
-        self.lp_neutral_pose: dict[str, Any] = {}
         self.rvm_rec = [np.zeros((1, 1, 1, 1), dtype=np.float16) for _ in range(4)]
+        self.pl_runner: PersonaLiveSessionRunner | None = None
+        self.vip_runner: EditaLiveWanSessionRunner | None = None
         self.rtmp = RtmpBroadcaster()
         self.ws_viewers: set[WebSocket] = set()
-        self.publisher_pc: Any = None
-        self.viewer_pcs: set[Any] = set()
-        self.output_video_track: Any = None
-        self.output_audio_track: Any = None
-        self.video_delay_queue: deque[Any] = deque(maxlen=12)
-        self.audio_latency_sec = 0.0
+
+    def _ensure_pl_runner(self) -> PersonaLiveSessionRunner:
+        if self.pl_runner is None:
+            self.pl_runner = PersonaLiveSessionRunner(PERSONALIVE_HUB)
+        return self.pl_runner
+
+    def _ensure_vip_runner(self) -> EditaLiveWanSessionRunner:
+        if self.vip_runner is None:
+            self.vip_runner = EditaLiveWanSessionRunner(WAN_VIP_HUB)
+        return self.vip_runner
 
     def update_config(self, payload: dict[str, Any]) -> None:
-        prev_char = self.config.character_id
-        prev_mode = self.config.engine_mode
-
         if "engineMode" in payload and payload["engineMode"]:
-            self.config.engine_mode = str(payload["engineMode"])
+            self.config.engine_mode = normalize_engine_mode(str(payload["engineMode"]))
         if "characterId" in payload and payload["characterId"]:
             self.config.character_id = str(payload["characterId"])
         if "bgSceneId" in payload and payload["bgSceneId"]:
             self.config.bg_scene_id = str(payload["bgSceneId"])
         if "beautyLevel" in payload and payload["beautyLevel"] is not None:
             self.config.beauty_level = int(payload["beautyLevel"])
+        if "vipPrompt" in payload and payload["vipPrompt"] is not None:
+            self.config.vip_prompt = str(payload["vipPrompt"]).strip() or "Best quality."
+        if "vipCameraSelf" in payload and payload["vipCameraSelf"] is not None:
+            self.config.vip_camera_self = bool(payload["vipCameraSelf"])
         if "rvcEnabled" in payload and payload["rvcEnabled"] is not None:
             self.config.rvc_enabled = bool(payload["rvcEnabled"])
-            self.audio_latency_sec = 0.11 if self.config.rvc_enabled else 0.0
         if "rvcVoiceId" in payload and payload["rvcVoiceId"]:
             self.config.rvc_voice_id = str(payload["rvcVoiceId"])
 
         char_img = decode_data_url_bgr(payload.get("characterDataUrl"))
         if char_img is not None:
             self.custom_profile = HUB.build_character_profile(self.config.character_id, char_img)
+            self.custom_char_rev += 1
 
         bg_img = decode_data_url_bgr(payload.get("bgSceneDataUrl"))
         if bg_img is not None:
             self.custom_bg_bgr = bg_img
             self.cached_bg = None
-
-        if self.config.character_id != prev_char or self.config.engine_mode != prev_mode:
-            self.lp_neutral_pose.clear()
 
         if "rtmpTargets" in payload and isinstance(payload["rtmpTargets"], list):
             self.config.rtmp_targets = [str(x) for x in payload["rtmpTargets"]]
@@ -293,7 +305,12 @@ class LiveAvatarRoom:
             return self.custom_profile
         if self.config.character_id in HUB.presets:
             return HUB.presets[self.config.character_id]
-        return self.custom_profile
+        if self.custom_profile is not None:
+            return self.custom_profile
+        return next(iter(HUB.presets.values()), None)
+
+    def get_ref_cache_key(self) -> str:
+        return f"{self.session_id}:{self.config.character_id}:r{self.custom_char_rev}"
 
     def get_studio_bg(self, width: int, height: int) -> np.ndarray | None:
         scene_id = self.config.bg_scene_id
@@ -307,17 +324,17 @@ class LiveAvatarRoom:
         self.cached_bg = (scene_id, width, height, rendered)
         return rendered
 
-    def apply_fast_studio_relight(self, bgr: np.ndarray) -> np.ndarray:
-        """Ultra-fast (<4ms) half-scale bilateral soft-glow + studio color temperature relighting."""
+    def apply_fast_studio_relight(self, bgr: np.ndarray, subtle: bool = False) -> np.ndarray:
+        """Ultra-fast (<3ms) half-scale bilateral soft-glow + studio color temperature relighting."""
         beauty = self.config.beauty_level
-        if beauty > 15:
+        if beauty > 15 and not subtle:
             h, w = bgr.shape[:2]
             small = cv2.resize(bgr, (max(1, w // 2), max(1, h // 2)), interpolation=cv2.INTER_AREA)
             sigma = int(10 + beauty * 0.25)
             smooth_small = cv2.bilateralFilter(small, d=5, sigmaColor=sigma, sigmaSpace=sigma)
             smooth = cv2.resize(smooth_small, (w, h), interpolation=cv2.INTER_LINEAR)
-            mix = min(0.38, beauty / 220.0)
-            bgr = cv2.addWeighted(smooth, mix, bgr, 1.0 - mix, 1.2)
+            mix = min(0.35, beauty / 230.0)
+            bgr = cv2.addWeighted(smooth, mix, bgr, 1.0 - mix, 1.0)
 
         scene = self.config.bg_scene_id
         if scene == "beauty_counter":
@@ -326,32 +343,47 @@ class LiveAvatarRoom:
             bgr = np.clip(bgr.astype(np.float32) * np.array([0.99, 1.01, 1.03], dtype=np.float32), 0, 255).astype(np.uint8)
         return bgr
 
-    def process_video_bgr(self, frame_bgr: np.ndarray) -> np.ndarray:
+    def process_video_bgr(self, frame_bgr: np.ndarray, sync_wait: bool = False) -> np.ndarray:
         global LAST_ACTIVITY_TS
         LAST_ACTIVITY_TS = time.time()
         t0 = time.perf_counter()
         h, w = frame_bgr.shape[:2]
         out = frame_bgr
-
+        mode = self.config.engine_mode
         prof = self.get_character_profile()
-        det = HUB.detect_primary_face(frame_bgr, det_size=(320, 320), score_thresh=0.40)
 
-        if prof is not None and det is not None:
-            _, raw_lm5, _ = det
-            smooth_lm5 = self.lm_filter(raw_lm5)
+        if mode == "wan_vip" and (POD_TIER == "vip" or WAN_VIP_HUB.ready):
+            # Mode 3: VIP Full-Body Wan2.2-Animate-14B + 133-Joint ViTPose Skeleton Retargeting
+            vip = self._ensure_vip_runner()
+            vip.configure(
+                ref_key=self.get_ref_cache_key(),
+                portrait_bgr=prof.portrait_bgr if prof is not None else None,
+                vip_prompt=self.config.vip_prompt,
+                camera_self_ref=self.config.vip_camera_self,
+            )
+            out = vip.step_frame(frame_bgr, w, h)
+            out = self.apply_fast_studio_relight(out, subtle=True)
+            bg = self.get_studio_bg(w, h)
+            if bg is not None and not self.config.vip_camera_self:
+                out, self.rvm_rec = HUB.composite_rvm_studio(out, bg, self.rvm_rec)
 
-            if self.config.engine_mode == "liveportrait":
-                # Mode 2: Full-Head, Hair, Neck & Outfit 512px Neural LivePortrait Reenactment!
-                out = HUB.synthesize_neural_liveportrait(
-                    driving_bgr=frame_bgr,
-                    drv_lm5=smooth_lm5,
-                    char_prof=prof,
-                    out_w=w,
-                    out_h=h,
-                    neutral_pose=self.lp_neutral_pose,
-                )
-            else:
-                # Mode 1: HyperSwap 256 Pro + XSeg Hand/Product Shield + BiSeNet + LAB Harmonize + GPEN-256!
+        elif mode in ("personalive", "wan_vip") and (PERSONALIVE_HUB.ready or PRELOAD_PERSONALIVE):
+            # Mode 2: Standard 3D Skeletal Pose-Guided Streaming Diffusion (GVCLab/PersonaLive)
+            if prof is not None:
+                pl = self._ensure_pl_runner()
+                pl.set_reference(self.get_ref_cache_key(), prof.portrait_bgr)
+                out = pl.step_frame(frame_bgr, w, h, sync_wait=sync_wait)
+            out = self.apply_fast_studio_relight(out, subtle=True)
+            bg = self.get_studio_bg(w, h)
+            if bg is not None:
+                out, self.rvm_rec = HUB.composite_rvm_studio(out, bg, self.rvm_rec)
+
+        else:
+            # Mode 1: HyperSwap 256 Pro + XSeg Hand/Product Occlusion Shield + BiSeNet + LAB + GPEN-256
+            det = HUB.detect_primary_face(frame_bgr, det_size=(320, 320), score_thresh=0.40)
+            if prof is not None and det is not None:
+                _, raw_lm5, _ = det
+                smooth_lm5 = self.lm_filter(raw_lm5)
                 enhance_strength = float(np.interp(self.config.beauty_level, [0, 100], [0.45, 0.80]))
                 out = HUB.synthesize_hyperswap_pro(
                     frame_bgr=frame_bgr,
@@ -359,14 +391,10 @@ class LiveAvatarRoom:
                     char_prof=prof,
                     enhance_blend=enhance_strength,
                 )
-        elif prof is not None and self.config.engine_mode == "liveportrait":
-            out = HyperRealModelHub._resize_cover(prof.portrait_bgr, w, h)
-
-        # Studio Relighting + Halo-Free Unpremultiplied RVM Studio Matting
-        out = self.apply_fast_studio_relight(out)
-        bg = self.get_studio_bg(w, h)
-        if bg is not None:
-            out, self.rvm_rec = HUB.composite_rvm_studio(out, bg, self.rvm_rec)
+            out = self.apply_fast_studio_relight(out, subtle=False)
+            bg = self.get_studio_bg(w, h)
+            if bg is not None:
+                out, self.rvm_rec = HUB.composite_rvm_studio(out, bg, self.rvm_rec)
 
         if self.config.rtmp_active and self.config.rtmp_targets:
             self.rtmp.start(self.config.rtmp_targets, w, h)
@@ -377,41 +405,159 @@ class LiveAvatarRoom:
 
     async def close(self) -> None:
         self.rtmp.stop()
-        if self.publisher_pc:
-            await self.publisher_pc.close()
-            self.publisher_pc = None
-        for vpc in list(self.viewer_pcs):
-            await vpc.close()
-        self.viewer_pcs.clear()
+        if self.pl_runner is not None:
+            self.pl_runner.close()
+            self.pl_runner = None
+        if self.vip_runner is not None:
+            self.vip_runner.close()
+            self.vip_runner = None
 
 
 ROOMS: dict[str, LiveAvatarRoom] = {}
 
 
+def _startup_init_all() -> None:
+    HUB.initialize()
+    if POD_TIER == "vip":
+        WAN_VIP_HUB.initialize()
+    elif PRELOAD_PERSONALIVE:
+        PERSONALIVE_HUB.initialize()
+
+
 @app.on_event("startup")
 async def on_startup() -> None:
     loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, HUB.initialize)
+    await loop.run_in_executor(None, _startup_init_all)
 
 
 @app.get("/health")
 async def health_check(x_worker_secret: str | None = Header(default=None)) -> dict[str, Any]:
     verify_secret(x_worker_secret)
+    gpu_name = "CPU"
+    vram_gb = 0.0
+    if torch is not None and torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+        vram_gb = round(torch.cuda.get_device_properties(0).total_memory / (1024**3), 1)
+
+    tier_ready = HUB.ready and (WAN_VIP_HUB.ready if POD_TIER == "vip" else (PERSONALIVE_HUB.ready or not PRELOAD_PERSONALIVE))
     return {
-        "ok": HUB.ready,
-        "engine": "hyperreal-v2.0",
+        "ok": tier_ready,
+        "engine": f"hyperreal-v3.0-{POD_TIER}",
+        "tier": POD_TIER,
+        "gpu_name": gpu_name,
+        "vram_gb": vram_gb,
         "active_sessions": len(ROOMS),
         "idle_seconds": round(max(0.0, time.time() - LAST_ACTIVITY_TS), 1),
         "providers": [p[0] if isinstance(p, tuple) else p for p in HUB.providers],
         "ort_diag": HUB.ort_diag,
         "faceswap_loaded": HUB.hyperswap_sess is not None,
-        "liveportrait_loaded": HUB.lp_gen_sess is not None,
-        "xseg_loaded": HUB.xseg_sess is not None,
-        "bisenet_loaded": HUB.bisenet_sess is not None,
-        "gpen_loaded": HUB.gpen_sess is not None,
+        "personalive_loaded": PERSONALIVE_HUB.ready,
+        "personalive_batch_ms": PERSONALIVE_HUB.last_batch_ms,
+        "personalive_error": PERSONALIVE_HUB.error,
+        "wan_vip_loaded": WAN_VIP_HUB.ready,
+        "wan_vip_chunk_ms": WAN_VIP_HUB.last_chunk_ms,
+        "wan_vip_error": WAN_VIP_HUB.error,
         "rvm_loaded": HUB.rvm_sess is not None,
         "presets_cached": list(HUB.presets.keys()),
     }
+
+
+@app.post("/debug/render_sequence")
+async def debug_render_sequence(
+    request: Request, x_worker_secret: str | None = Header(default=None)
+) -> dict[str, Any]:
+    """Protected synchronous verification endpoint for visual QA across head-turn / body-motion sequences."""
+    verify_secret(x_worker_secret)
+    body = await request.json()
+    mode = normalize_engine_mode(body.get("engineMode") or "personalive")
+    char_id = str(body.get("characterId") or "preset_nana")
+    bg_id = str(body.get("bgSceneId") or "luxury_penthouse")
+    frames_b64: list[str] = body.get("framesB64") or []
+    if not frames_b64:
+        raise HTTPException(status_code=400, detail="framesB64 required")
+
+    loop = asyncio.get_event_loop()
+
+    def _run_seq() -> dict[str, Any]:
+        room = LiveAvatarRoom("qa_verify")
+        room.update_config({"engineMode": mode, "characterId": char_id, "bgSceneId": bg_id})
+        if body.get("characterDataUrl"):
+            room.update_config({"characterDataUrl": body["characterDataUrl"]})
+        prof = room.get_character_profile()
+        if prof is None:
+            raise RuntimeError(f"Character {char_id} not found")
+
+        in_bgrs = [decode_data_url_bgr(b) for b in frames_b64]
+        in_bgrs = [f for f in in_bgrs if f is not None]
+        if not in_bgrs:
+            raise RuntimeError("No valid decoded frames")
+
+        out_jpegs_b64: list[str] = []
+        timings_ms: list[float] = []
+
+        if mode == "personalive" and PERSONALIVE_HUB.ready:
+            from personalive_runner import crop_upper_portrait_square, frame_square_to_canvas
+
+            ref_512 = crop_upper_portrait_square(prof.portrait_bgr, 512)
+            drv_512 = [crop_upper_portrait_square(f, 512) for f in in_bgrs]
+            # Pad to multiple of 4 and run 2 warm-up chunks so temporal FIFO outputs crisp denoised frames
+            while len(drv_512) % 4 != 0:
+                drv_512.append(drv_512[-1])
+            ref_key = f"qa:{char_id}:{int(time.time())}"
+            _ = PERSONALIVE_HUB.infer_chunk(ref_key, ref_512, drv_512[:4])
+            _ = PERSONALIVE_HUB.infer_chunk(ref_key, ref_512, drv_512[:4])
+
+            rendered_all: list[np.ndarray] = []
+            for idx in range(0, len(drv_512), 4):
+                t_c = time.perf_counter()
+                chunk_out = PERSONALIVE_HUB.infer_chunk(ref_key, ref_512, drv_512[idx : idx + 4])
+                timings_ms.append(round((time.perf_counter() - t_c) * 1000.0, 1))
+                rendered_all.extend(chunk_out)
+
+            # Flush temporal DDIM pipeline (3 step lag in 4-window FIFO) so final head-turn angles emerge!
+            for _ in range(3):
+                t_c = time.perf_counter()
+                chunk_out = PERSONALIVE_HUB.infer_chunk(ref_key, ref_512, [drv_512[-1]] * 4)
+                timings_ms.append(round((time.perf_counter() - t_c) * 1000.0, 1))
+                rendered_all.extend(chunk_out)
+
+            # Take the aligned window after the 3-chunk FIFO latency
+            aligned = rendered_all[12 : 12 + len(in_bgrs)]
+            if not aligned:
+                aligned = rendered_all[-len(in_bgrs) :]
+
+            for i, sq in enumerate(aligned):
+                h, w = in_bgrs[min(i, len(in_bgrs) - 1)].shape[:2]
+                framed = frame_square_to_canvas(sq, w, h)
+                framed = room.apply_fast_studio_relight(framed, subtle=True)
+                bg = room.get_studio_bg(w, h)
+                if bg is not None:
+                    framed, room.rvm_rec = HUB.composite_rvm_studio(framed, bg, room.rvm_rec)
+                ok, enc = cv2.imencode(".jpg", framed, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                if ok:
+                    out_jpegs_b64.append(base64.b64encode(enc.tobytes()).decode("ascii"))
+        else:
+            for f in in_bgrs:
+                t_c = time.perf_counter()
+                out_f = room.process_video_bgr(f, sync_wait=True)
+                timings_ms.append(round((time.perf_counter() - t_c) * 1000.0, 1))
+                ok, enc = cv2.imencode(".jpg", out_f, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                if ok:
+                    out_jpegs_b64.append(base64.b64encode(enc.tobytes()).decode("ascii"))
+
+        return {
+            "ok": True,
+            "mode": mode,
+            "count": len(out_jpegs_b64),
+            "timings_ms": timings_ms,
+            "avg_chunk_ms": round(float(np.mean(timings_ms)), 1) if timings_ms else 0.0,
+            "est_fps": round(4000.0 / float(np.mean(timings_ms)), 1)
+            if (mode == "personalive" and timings_ms)
+            else 0.0,
+            "framesB64": out_jpegs_b64,
+        }
+
+    return await loop.run_in_executor(None, _run_seq)
 
 
 @app.websocket("/ws/live")
@@ -432,7 +578,7 @@ async def ws_live_stream(ws: WebSocket) -> None:
     room = LiveAvatarRoom(session_id)
     ROOMS[session_id] = room
     loop = asyncio.get_event_loop()
-    log.info("WS Live session %s connected (active_sessions=%d)", session_id, len(ROOMS))
+    log.info("WS Live session %s connected (tier=%s, active_sessions=%d)", session_id, POD_TIER, len(ROOMS))
 
     try:
         while True:
@@ -448,6 +594,7 @@ async def ws_live_stream(ws: WebSocket) -> None:
                             {
                                 "type": "ack_config",
                                 "engine": room.config.engine_mode,
+                                "tier": POD_TIER,
                                 "character": room.config.character_id,
                             }
                         )
@@ -518,7 +665,7 @@ async def hot_update_session_config(
         raise HTTPException(status_code=404, detail="Session not active on GPU worker")
     body = await request.json()
     room.update_config(body)
-    return {"ok": True, "rtmp_active": room.config.rtmp_active}
+    return {"ok": True, "engine": room.config.engine_mode, "rtmp_active": room.config.rtmp_active}
 
 
 @app.post("/session/cleanup")

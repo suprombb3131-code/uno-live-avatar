@@ -5,17 +5,19 @@ const state = {
   user: null,
   customAssets: [],
   catalog: {
-    rates: { basePerMin: 2, rvcPerMin: 3, welcomeBonusCredits: 6 },
+    rates: { basePerMin: 2, personaPerMin: 3, vipPerMin: 6, rvcAddonPerMin: 1, rvcPerMin: 3, welcomeBonusCredits: 6 },
     packages: [],
     characters: [],
     scenes: [],
     voices: [],
     rtmpPlatforms: [],
   },
-  selectedEngine: 'faceswap',
-  selectedCharacterId: 'preset_praew',
+  selectedEngine: 'personalive',
+  selectedCharacterId: 'preset_nana',
   selectedSceneId: 'modern_shelf',
   beautyLevel: 75,
+  vipPrompt: 'Best quality.',
+  vipCameraSelf: false,
   rvcEnabled: false,
   selectedVoiceId: 'thai_sweet_host',
   rtmpServer: '',
@@ -38,6 +40,36 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function getSavedToken() {
+  try {
+    return localStorage.getItem('uno_live_token') || '';
+  } catch {
+    return '';
+  }
+}
+
+function setSavedToken(tok) {
+  try {
+    if (tok) localStorage.setItem('uno_live_token', tok);
+    else localStorage.removeItem('uno_live_token');
+  } catch {}
+}
+
+// Intercept native fetch on /api/* to always attach Bearer token for WebView cookie resilience
+const _origFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  const urlStr = typeof input === 'string' ? input : input?.url || '';
+  const tok = getSavedToken();
+  if (tok && (urlStr.startsWith('/api/') || urlStr.includes('/api/'))) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${tok}`);
+    }
+    return _origFetch(input, { ...init, headers });
+  }
+  return _origFetch(input, init);
+};
+
 function showToast(msg, duration = 3400) {
   const bar = $('toastBar');
   bar.textContent = msg;
@@ -59,24 +91,56 @@ function openModal(id) {
 }
 
 function getCurrentRate() {
-  return state.rvcEnabled
-    ? Number(state.catalog.rates.rvcPerMin || 3)
-    : Number(state.catalog.rates.basePerMin || 2);
+  const r = state.catalog.rates || {};
+  const base =
+    state.selectedEngine === 'wan_vip'
+      ? Number(r.vipPerMin || 6)
+      : state.selectedEngine === 'personalive'
+        ? Number(r.personaPerMin || 3)
+        : Number(r.basePerMin || 2);
+  const addon = state.rvcEnabled ? Number(r.rvcAddonPerMin || 1) : 0;
+  return base + addon;
+}
+
+function describeBootStage(stage, tier, gpuName) {
+  const card = gpuName || (tier === 'vip' ? 'NVIDIA L40S 48GB' : 'NVIDIA RTX 4090');
+  const map = {
+    starting_supervisor_v3: `กำลังเปิดเครื่องเซิร์ฟเวอร์การ์ดจอ ${card}...`,
+    installing_system_tools: 'กำลังเตรียมตัวแปลงวิดีโอความเร็วสูง NVENC...',
+    installing_standard_3d_wheels: 'กำลังติดตั้งไลบรารี 3D Diffusion บนการ์ดจอ...',
+    installing_vip_wan_wheels: 'กำลังติดตั้งไลบรารี VIP Wan-Animate 14B...',
+    fetching_hyperreal_v3_engine: 'กำลังซิงค์สมองกล HyperReal v3.0...',
+    verifying_base_onnx_models: 'กำลังตรวจสอบโมเดลตัดฉาก RVM & HyperSwap Pro...',
+    downloading_personalive_3d_weights: 'กำลังดึงโมเดลโครงกระดูก 3 มิติ PersonaLive เข้าการ์ดจอ...',
+    downloading_wan22_animate_14b_vip: 'กำลังดึงโมเดลเต็มตัว Wan2.2-Animate-14B + ViTPose 133 ข้อต่อ...',
+    syncing_presets_and_scenes: 'กำลังซิงค์รูปตัวละครและฉากโบเก้ DSLR...',
+    warming_gpu_vram_standard: `กำลังอุ่นโมเดล 3D เข้าหน่วยความจำ ${card}...`,
+    warming_gpu_vram_vip: `กำลังอุ่นโมเดล VIP 14B FP8 เข้าหน่วยความจำ ${card}...`,
+  };
+  return map[stage] || `กำลังอุ่นโมเดล AI บนการ์ดจอ ${card} (ช่วงนี้ฟรี 0 เครดิต)...`;
 }
 
 function updateRateUI() {
   const rate = getCurrentRate();
   $('currentRateNum').textContent = String(rate);
   const modeLabel =
-    state.selectedEngine === 'liveportrait'
-      ? 'สวมร่างทั้งทรงผม+ชุด Neural LivePortrait 512px'
-      : 'สลับหน้าแม่ค้าถือสินค้าจริง HyperSwap 256 Pro';
-  const voiceLabel = state.rvcEnabled ? ' + เปลี่ยนเสียง RVC เรียลไทม์' : ' (ใช้เสียงจริง)';
-  $('activeOptionSummary').textContent = `${modeLabel} + ตัดฉากห้องหรู${voiceLabel}`;
+    state.selectedEngine === 'wan_vip'
+      ? 'ห้อง VIP เต็มตัว 133 ข้อต่อ Wan-Animate 14B'
+      : state.selectedEngine === 'personalive'
+        ? 'สวมร่าง 3 มิติไร้หน้าเบี้ยว PersonaLive Diffusion'
+        : 'สลับหน้าแม่ค้าถือสินค้าจริง HyperSwap 256 Pro';
+  const voiceLabel = state.rvcEnabled ? ' + เปลี่ยนเสียง RVC (+1 เครดิต)' : ' (ใช้เสียงจริง)';
+  $('activeOptionSummary').textContent = `${modeLabel} + ตัดฉาก DSLR${voiceLabel}`;
+
+  const vipPanel = $('vipConfigPanel');
+  if (vipPanel) {
+    vipPanel.style.display = state.selectedEngine === 'wan_vip' ? 'flex' : 'none';
+  }
 
   const goBtn = $('btnGoLive');
   if (!state.liveSession) {
-    goBtn.textContent = `🚀 เริ่มไลฟ์สดผ่าน GPU Cloud (${rate} เครดิต/นาที)`;
+    const roomTag = state.selectedEngine === 'wan_vip' ? 'เปิดห้อง VIP เต็มตัว' : 'เริ่มไลฟ์สดผ่าน GPU Cloud';
+    goBtn.textContent = `🚀 ${roomTag} (${rate} เครดิต/นาที)`;
     goBtn.classList.remove('is-live');
   } else {
     goBtn.textContent = `⏹️ หยุดไลฟ์สดทันที (กำลังตัด ${rate} เครดิต/นาที)`;
@@ -226,13 +290,29 @@ function renderVoicesAndRtmp() {
   }
 }
 
-function selectEngineMode(mode, triggerUpdate = true) {
+async function selectEngineMode(mode, triggerUpdate = true) {
+  const prevTier = state.selectedEngine === 'wan_vip' ? 'vip' : 'standard';
+  const nextTier = mode === 'wan_vip' ? 'vip' : 'standard';
   state.selectedEngine = mode;
   document.querySelectorAll('.mode-card').forEach((el) => {
     el.classList.toggle('selected', el.dataset.engine === mode);
   });
   updateRateUI();
-  if (triggerUpdate) pushLiveHotUpdate();
+
+  if (triggerUpdate && state.liveSession) {
+    const activePodTier = state.liveSession.tier || prevTier;
+    if (nextTier !== activePodTier) {
+      showToast(
+        nextTier === 'vip'
+          ? '👑 กำลังสลับไปยังการ์ดจอใหญ่ห้อง VIP 48–80GB สำหรับโหมดเต็มตัว...'
+          : '⚡ กำลังสลับกลับห้องมาตรฐาน RTX 4090...'
+      );
+      await stopLiveCloudSession(true);
+      await startLiveCloudSession();
+      return;
+    }
+    pushLiveHotUpdate();
+  }
 }
 
 async function openLocalPreviewCamera() {
@@ -320,17 +400,26 @@ async function startLiveCloudSession() {
   }
 
   const goBtn = $('btnGoLive');
+  const isVip = state.selectedEngine === 'wan_vip';
+  const targetCardLabel = isVip ? 'NVIDIA L40S / H100 (VIP)' : 'NVIDIA RTX 4090 / L4';
   goBtn.disabled = true;
-  goBtn.textContent = '⏳ กำลังปลุกการ์ดจอ NVIDIA L4 (ฟรี 0 เครดิต)...';
-  setBootOverlay(true, '📷 กำลังเตรียมกล้องและเชื่อม GPU Cloud...', 'ช่วงเตรียมเครื่องยังไม่คิดเครดิตของคุณครับ', 14);
+  goBtn.textContent = `⏳ กำลังปลุกการ์ดจอ ${targetCardLabel} (ฟรี 0 เครดิต)...`;
+  setBootOverlay(true, `📷 กำลังเตรียมกล้องและจองการ์ดจอ ${targetCardLabel}...`, 'ช่วงอุ่นเครื่องยังไม่คิดเครดิตของคุณแม้แต่บาทเดียวครับ', 14);
 
   try {
     if (!state.localStream) {
       await openLocalPreviewCamera();
     }
 
-    $('liveStatusText').textContent = 'กำลังปลุกการ์ดจอ NVIDIA L4 (ฟรี 0 เครดิต)...';
-    setBootOverlay(true, '⚡ กำลังเชื่อมต่อการ์ดจอ NVIDIA L4...', 'กำลังจองห้องประมวลผล FaceSwap FP16 + ตัดฉาก RVM', 26);
+    $('liveStatusText').textContent = `กำลังปลุกการ์ดจอ ${targetCardLabel} (ฟรี 0 เครดิต)...`;
+    setBootOverlay(
+      true,
+      `⚡ กำลังเชื่อมต่อการ์ดจอ ${targetCardLabel}...`,
+      isVip
+        ? 'กำลังเตรียมสมองกลเต็มตัว Wan2.2-Animate-14B + โครงกระดูก 133 ข้อต่อ'
+        : 'กำลังเตรียมสมองกล 3D PersonaLive + HyperSwap Pro + ตัดฉาก DSLR',
+      24
+    );
     const rtmpTargets = buildRtmpTargetsList();
 
     const startRes = await fetch('/api/live/start', {
@@ -341,6 +430,8 @@ async function startLiveCloudSession() {
         characterId: state.selectedCharacterId,
         bgSceneId: state.selectedSceneId,
         beautyLevel: state.beautyLevel,
+        vipPrompt: state.vipPrompt,
+        vipCameraSelf: state.vipCameraSelf,
         rvcEnabled: state.rvcEnabled,
         rvcVoiceId: state.selectedVoiceId,
         rtmpTargets,
@@ -370,20 +461,13 @@ async function startLiveCloudSession() {
     state.liveSession = startData.session;
     $('btnCopyObs').style.display = 'inline-block';
 
-    // Wait for RunPod GPU Worker readiness if waking up from cold/reusable state
+    // Wait for RunPod GPU Worker readiness (up to ~4.5 mins on cold 14B/3D weight pull, 0 credits billed!)
     let gpuReady = Boolean(startData.session.ready);
     const bootStart = Date.now();
-    for (let attempt = 0; attempt < 75 && !gpuReady; attempt++) {
+    const maxPolls = isVip ? 130 : 95;
+    for (let attempt = 0; attempt < maxPolls && !gpuReady; attempt++) {
       const elapsedSec = Math.floor((Date.now() - bootStart) / 1000);
-      const pct = Math.min(88, 28 + Math.round((attempt / 40) * 60));
-      $('liveStatusText').textContent = `กำลังอุ่นโมเดล AI บนการ์ดจอ L4 (${elapsedSec}s — ฟรี)...`;
-      goBtn.textContent = `⏳ กำลังอุ่นเครื่อง NVIDIA L4 (${elapsedSec} วินาที — ฟรี)...`;
-      setBootOverlay(
-        true,
-        `⚡ กำลังปลุกการ์ดจอ NVIDIA L4 (${elapsedSec}s)`,
-        'ครั้งแรกที่ปลุกเครื่องใช้เวลาราว 20–60 วินาที · ช่วงนี้ฟรี 0 เครดิตครับ',
-        pct
-      );
+      const pct = Math.min(91, 24 + Math.round((attempt / (isVip ? 90 : 50)) * 67));
       await new Promise((r) => setTimeout(r, 2500));
       const stRes = await fetch(`/api/live/status?sessionId=${encodeURIComponent(state.liveSession.id)}`);
       const stJson = await stRes.json();
@@ -394,6 +478,16 @@ async function startLiveCloudSession() {
       if (stJson.session?.status === 'ended') {
         throw new Error('การปลุกเครื่อง GPU ถูกยกเลิก กรุณากดเริ่มไลฟ์อีกครั้งครับ');
       }
+      const gpuLabel = stJson.gpuName || startData.session.gpuTypeId || targetCardLabel;
+      const stageDesc = describeBootStage(stJson.bootStage, startData.session.tier, gpuLabel);
+      $('liveStatusText').textContent = `${stageDesc} (${elapsedSec}s — ฟรี)`;
+      goBtn.textContent = `⏳ กำลังอุ่นเครื่อง ${gpuLabel} (${elapsedSec}s — ฟรี 0฿)...`;
+      setBootOverlay(
+        true,
+        `⚡ กำลังอุ่นเครื่อง ${gpuLabel} (${elapsedSec}s)`,
+        `${stageDesc} · ช่วงอุ่นเครื่องเสีย 0 เครดิตครับ`,
+        pct
+      );
     }
 
     if (!gpuReady) {
@@ -405,7 +499,8 @@ async function startLiveCloudSession() {
     setBootOverlay(true, '🚀 การ์ดจอพร้อมแล้ว! กำลังสลับใบหน้า AI...', 'เชื่อมต่อผ่านพอร์ตความเร็วสูง HTTPS/WSS 443', 95);
 
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${wsProto}//${location.host}/api/live/ws?sessionId=${encodeURIComponent(state.liveSession.id)}`;
+    const tokParam = getSavedToken() ? `&token=${encodeURIComponent(getSavedToken())}` : '';
+    const wsUrl = `${wsProto}//${location.host}/api/live/ws?sessionId=${encodeURIComponent(state.liveSession.id)}${tokParam}`;
     const ws = new WebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     state.ws = ws;
@@ -590,6 +685,8 @@ async function pushLiveHotUpdate() {
     bgSceneId: state.selectedSceneId,
     bgSceneDataUrl: customScene?.data_url || null,
     beautyLevel: state.beautyLevel,
+    vipPrompt: state.vipPrompt,
+    vipCameraSelf: state.vipCameraSelf,
     rvcEnabled: state.rvcEnabled,
     rvcVoiceId: state.selectedVoiceId,
     rtmpTargets: buildRtmpTargetsList(),
@@ -793,6 +890,29 @@ async function bootstrapApp() {
     card.onclick = () => selectEngineMode(card.dataset.engine, true);
   });
 
+  // Bind VIP Controls
+  if ($('vipPromptInput')) {
+    $('vipPromptInput').onchange = (e) => {
+      state.vipPrompt = e.target.value.trim() || 'Best quality.';
+      pushLiveHotUpdate();
+    };
+  }
+  if ($('vipSelfToggle')) {
+    $('vipSelfToggle').onchange = (e) => {
+      state.vipCameraSelf = Boolean(e.target.checked);
+      pushLiveHotUpdate();
+    };
+  }
+  document.querySelectorAll('.vip-pill').forEach((pill) => {
+    pill.onclick = () => {
+      const p = pill.dataset.prompt || 'Best quality.';
+      state.vipPrompt = p;
+      if ($('vipPromptInput')) $('vipPromptInput').value = p;
+      pushLiveHotUpdate();
+      showToast(`✨ เลือกสไตล์ VIP: ${pill.textContent}`);
+    };
+  });
+
   // Beauty slider
   $('beautySlider').oninput = (e) => {
     state.beautyLevel = Number(e.target.value);
@@ -925,6 +1045,7 @@ async function bootstrapApp() {
       showToast(data.error || 'ไม่สามารถเข้าสู่ระบบได้');
       return;
     }
+    if (data.token) setSavedToken(data.token);
     state.authenticated = true;
     state.user = data.user;
     updateTopbarWallet();
@@ -938,6 +1059,7 @@ async function bootstrapApp() {
 
   $('btnLogout').onclick = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
+    setSavedToken('');
     state.authenticated = false;
     state.user = null;
     state.customAssets = [];
@@ -947,6 +1069,15 @@ async function bootstrapApp() {
     closeModal('walletModal');
     showToast('ออกจากระบบเรียบร้อยแล้ว');
   };
+
+  // Support 1-click #autologin=<token> hash handoff cleanly
+  if (location.hash.startsWith('#autologin=')) {
+    const hashTok = decodeURIComponent(location.hash.slice('#autologin='.length)).trim();
+    if (hashTok.length >= 24) {
+      setSavedToken(hashTok);
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  }
 
   // Load Catalog & User Session in Parallel
   const [catRes, meRes] = await Promise.all([fetch('/api/public/catalog'), fetch('/api/me')]);

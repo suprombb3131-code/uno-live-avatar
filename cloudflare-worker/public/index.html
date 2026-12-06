@@ -169,10 +169,10 @@
 
       <div class="stage-actions-bar">
         <button id="btnGoLive" class="btn-go-live" type="button">
-          🚀 เริ่มไลฟ์สดผ่าน GPU Cloud (2 เครดิต/นาที)
+          🚀 เริ่มไลฟ์สดผ่าน GPU Cloud (3 เครดิต/นาที)
         </button>
         <p id="stageSubHint" style="font-size:0.78rem;color:var(--text-muted);text-align:center;">
-          💡 ฟรีช่วงอุ่นเครื่อง GPU · เน็ตหลุดหรือปิดหน้าจอ ระบบหยุดตัดเครดิตและคืนเครื่องให้อัตโนมัติ
+          💡 ฟรีช่วงอุ่นเครื่อง GPU · ปิดหน้าเว็บหรือหยุดไลฟ์ ระบบหยุดตัดเครดิตและคืนเครื่องให้อัตโนมัติ (0฿ เมื่อไม่ได้ใช้)
         </p>
       </div>
     </section>
@@ -181,13 +181,13 @@
     <section class="controls-column" aria-label="แผงตั้งค่าตัวละคร ฉาก เสียง และ RTMP">
       <div class="rate-banner">
         <div>
-          <div style="font-size:0.78rem;color:#cbd5e1;font-weight:600;">อัตราค่าบริการตามออปชันที่คุณเลือก</div>
+          <div style="font-size:0.78rem;color:#cbd5e1;font-weight:600;">อัตราค่าบริการตามโหมดการ์ดจอที่คุณเลือก</div>
           <div id="activeOptionSummary" style="font-size:0.9rem;font-weight:700;color:#fff;">
-            สลับใบหน้าแม่ค้า + ตัดฉากห้องหรู (ใช้เสียงจริง)
+            สวมร่าง 3 มิติไร้หน้าเบี้ยว PersonaLive + ตัดฉาก DSLR (ใช้เสียงจริง)
           </div>
         </div>
         <div class="rate-price-tag">
-          <span id="currentRateNum">2</span> เครดิต/นาที
+          <span id="currentRateNum">3</span> เครดิต/นาที
           <span style="display:block;font-size:0.73rem;color:#94a3b8;font-weight:500;text-align:right;">
             (1 เครดิต = 1 บาท)
           </span>
@@ -205,14 +205,38 @@
       <!-- TAB 1: Character & Engine Mode -->
       <div id="tab-character" class="tab-pane active">
         <div class="mode-switch-grid">
-          <div class="mode-card selected" data-engine="faceswap">
+          <div class="mode-card selected" data-engine="personalive">
+            <span class="mode-badge">✨ แนะนำ · 3 เครดิต/นาที (RTX 4090)</span>
+            <h4>🎭 โหมดสวมร่าง 3 มิติไร้หน้าเบี้ยว (PersonaLive 3D)</h4>
+            <p>ยึดโครงกระดูกหัว-คอ-ไหล่ 3 มิติ + Streaming Diffusion หันข้าง 45° รูปหน้าไม่ยืดเบี้ยว ผมพลิ้ว คอและไหล่ขยับสมจริง</p>
+          </div>
+          <div class="mode-card" data-engine="faceswap">
+            <span class="mode-badge">🛍️ ขายของจริง · 2 เครดิต/นาที</span>
             <h4>🛍️ โหมดแม่ค้าถือสินค้าจริง (HyperSwap 256 Pro)</h4>
-            <p>สลับหน้าคมชัดไร้ขอบ เกลี่ยสีผิวเข้ากับคออัตโนมัติ มือและซองสินค้าในมือไม่เบลอ ตัวหนังสือคมกริบ 100%</p>
+            <p>สลับเฉพาะใบหน้า AI เกลี่ยสีคอจริง + เกราะ XSeg ชูขวดครีม/ซองสินค้าบังหน้าได้ ฉลากและตัวหนังสือคมกริบ 100%</p>
           </div>
-          <div class="mode-card" data-engine="liveportrait">
-            <h4>👑 โหมดสวมร่างทั้งหัว & ทรงผม (Neural 512px)</h4>
-            <p>เปลี่ยนทั้งทรงผม รูปหัว คอ และชุดเป็นนางแบบเต็มตัว! ผู้ชายหรือใส่ชุดนอนก็สวมร่างนางแบบสาวพูดสดได้เนียนกริบ</p>
+          <div class="mode-card vip-card" data-engine="wan_vip">
+            <span class="mode-badge">👑 ห้อง VIP จัดเต็ม · 6 เครดิต/นาที (การ์ดจอ 48–80GB)</span>
+            <h4>👑 โหมดพรีเมียมเต็มตัว 133 ข้อต่อ (EditaLive Wan-Animate 14B)</h4>
+            <p>ขยับครบทั้งตัว แขน มือ นิ้วมือ และใบหน้า ปรับสัดส่วนกระดูกเข้ากับหุ่นตัวละครอัตโนมัติ หรือสั่งเปลี่ยนชุด/สไตล์สดด้วยข้อความ!</p>
           </div>
+        </div>
+
+        <div id="vipConfigPanel" class="vip-config-panel" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <strong style="font-size:0.86rem;color:#fde68a;">👑 ตั้งค่าห้อง VIP เต็มตัว (Wan2.2-Animate-14B + EditaLive)</strong>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:#fef3c7;cursor:pointer;">
+              <input id="vipSelfToggle" type="checkbox" style="accent-color:#fbbf24;">
+              แปลงโฉมชุด/สไตล์ตัวเองสดจากกล้อง (ไม่ใช้รูปตัวละคร)
+            </label>
+          </div>
+          <div class="vip-pill-bar">
+            <button type="button" class="vip-pill" data-prompt="Best quality.">🎯 ขยับตามรูปตัวละครเป๊ะ</button>
+            <button type="button" class="vip-pill" data-prompt="She is wearing an elegant luxury silk evening dress, studio lighting.">👗 ชุดราตรีผ้าไหมหรู</button>
+            <button type="button" class="vip-pill" data-prompt="Wearing a smart cream Korean blazer business outfit, soft studio glow.">🧥 สูทเบลเซอร์เกาหลี</button>
+            <button type="button" class="vip-pill" data-prompt="Convert it into high-detail 3D Pixar anime character style, vibrant lighting.">🎀 สไตล์อนิเมะ 3D</button>
+          </div>
+          <input id="vipPromptInput" class="input-text" type="text" value="Best quality." placeholder="พิมพ์คำสั่งชุด/ทรงผม/สไตล์ (ภาษาอังกฤษ) เช่น Change outfit to red silk dress">
         </div>
 
         <label class="upload-box" for="charFileInput">
