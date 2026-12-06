@@ -185,6 +185,7 @@ class EditaLiveWanHub:
         self.ready: bool = False
         self.loading: bool = False
         self.error: str = ""
+        self.last_chunk_error: str = ""
         self.gpu_lock = threading.Lock()
         self.last_chunk_ms: float = 0.0
 
@@ -211,6 +212,109 @@ class EditaLiveWanHub:
             repo_str = str(self.repo_dir)
             if repo_str not in sys.path:
                 sys.path.insert(0, repo_str)
+
+            import types
+            import torch.nn.functional as F
+
+            try:
+                import flash_attn as _real_fa  # noqa: F401
+            except ImportError:
+                log.info("Installing universal PyTorch CUDA 12.4 FlashAttention-2 SDPA shim for flash_attn ...")
+                fa_mod = types.ModuleType("flash_attn")
+
+                def _flash_attn_func(
+                    q: Any,
+                    k: Any,
+                    v: Any,
+                    dropout_p: float = 0.0,
+                    softmax_scale: float | None = None,
+                    causal: bool = False,
+                    window_size: tuple[int, int] = (-1, -1),
+                    alibi_slopes: Any = None,
+                    deterministic: bool = False,
+                    return_attn_probs: bool = False,
+                ) -> Any:
+                    # q: [B, Sq, Hq, D], k/v: [B, Sk, Hk, D]
+                    qt = q.transpose(1, 2)
+                    kt = k.transpose(1, 2)
+                    vt = v.transpose(1, 2)
+                    if qt.size(1) != kt.size(1):
+                        rep = qt.size(1) // kt.size(1)
+                        kt = kt.repeat_interleave(rep, dim=1)
+                        vt = vt.repeat_interleave(rep, dim=1)
+                    out = F.scaled_dot_product_attention(
+                        qt, kt, vt, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
+                    )
+                    return out.transpose(1, 2).contiguous()
+
+                def _flash_attn_varlen_func(
+                    q: Any,
+                    k: Any,
+                    v: Any,
+                    cu_seqlens_q: Any,
+                    cu_seqlens_k: Any,
+                    max_seqlen_q: int,
+                    max_seqlen_k: int,
+                    dropout_p: float = 0.0,
+                    softmax_scale: float | None = None,
+                    causal: bool = False,
+                    window_size: tuple[int, int] = (-1, -1),
+                    alibi_slopes: Any = None,
+                    deterministic: bool = False,
+                    return_attn_probs: bool = False,
+                    block_table: Any = None,
+                ) -> Any:
+                    # Fast zero-loop path when batch sequences are uniform length (99.9% of DiT calls)
+                    bsz = int(cu_seqlens_q.numel()) - 1
+                    hq, d_q = q.size(1), q.size(2)
+                    hk, d_v = k.size(1), v.size(2)
+                    if bsz > 0 and q.size(0) == bsz * max_seqlen_q and k.size(0) == bsz * max_seqlen_k:
+                        qt = q.view(bsz, max_seqlen_q, hq, d_q).transpose(1, 2)
+                        kt = k.view(bsz, max_seqlen_k, hk, d_q).transpose(1, 2)
+                        vt = v.view(bsz, max_seqlen_k, hk, d_v).transpose(1, 2)
+                        if hq != hk:
+                            rep = hq // hk
+                            kt = kt.repeat_interleave(rep, dim=1)
+                            vt = vt.repeat_interleave(rep, dim=1)
+                        out = F.scaled_dot_product_attention(
+                            qt, kt, vt, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
+                        )
+                        return out.transpose(1, 2).reshape(q.size(0), hq, d_v)
+
+                    # Variable-length fallback
+                    cu_q = cu_seqlens_q.tolist()
+                    cu_k = cu_seqlens_k.tolist()
+                    outs = []
+                    for bi in range(bsz):
+                        q0, q1 = int(cu_q[bi]), int(cu_q[bi + 1])
+                        k0, k1 = int(cu_k[bi]), int(cu_k[bi + 1])
+                        if q1 <= q0:
+                            continue
+                        qi = q[q0:q1].unsqueeze(0).transpose(1, 2)
+                        ki = k[k0:k1].unsqueeze(0).transpose(1, 2)
+                        vi = v[k0:k1].unsqueeze(0).transpose(1, 2)
+                        if hq != hk:
+                            rep = hq // hk
+                            ki = ki.repeat_interleave(rep, dim=1)
+                            vi = vi.repeat_interleave(rep, dim=1)
+                        oi = F.scaled_dot_product_attention(
+                            qi, ki, vi, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
+                        )
+                        outs.append(oi.transpose(1, 2).squeeze(0))
+                    return torch.cat(outs, dim=0) if outs else q.new_zeros((0, hq, d_v))
+
+                fa_mod.flash_attn_func = _flash_attn_func
+                fa_mod.flash_attn_varlen_func = _flash_attn_varlen_func
+                sys.modules["flash_attn"] = fa_mod
+
+            # Avoid 45-second first-chunk Triton max-autotune stall on elementwise quant_fp8
+            try:
+                import editalive.utils.fp8_linear as _fp8_mod
+
+                if hasattr(_fp8_mod, "quant_fp8") and hasattr(_fp8_mod.quant_fp8, "__wrapped__"):
+                    _fp8_mod.quant_fp8 = _fp8_mod.quant_fp8.__wrapped__
+            except Exception:
+                pass
 
             from editalive.configs import editalive_14B
             from editalive.pipeline.editalive_streaming import EditaLiveStreamingPipeline
@@ -390,13 +494,17 @@ class EditaLiveWanSessionRunner:
                     frames_rgb = frames_pinned.numpy()  # (T, H, W, 3) uint8
                     out_bgrs = [cv2.cvtColor(frames_rgb[i], cv2.COLOR_RGB2BGR) for i in range(frames_rgb.shape[0])]
                     self.hub.last_chunk_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                    self.hub.last_chunk_error = ""
 
                 with self._lock:
                     if skey == self._session_key:
                         for f in out_bgrs:
                             self._out_bgr_queue.append(f)
             except Exception as exc:
-                log.warning("VIP EditaLive/Wan chunk error: %s", exc)
+                import traceback
+
+                self.hub.last_chunk_error = f"{exc} | {traceback.format_exc().splitlines()[-2]}"
+                log.warning("VIP EditaLive/Wan chunk error: %s", self.hub.last_chunk_error)
                 with self._lock:
                     self._close_stream_locked()
                 time.sleep(0.1)

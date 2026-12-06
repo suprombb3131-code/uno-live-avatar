@@ -31,7 +31,8 @@ RUN apt-get update -qq && \
 
 WORKDIR /opt/uno-live
 
-RUN python3 -m pip install --no-cache-dir --prefer-binary \
+RUN python3 -c "import torch, torchvision; open('/tmp/tc.txt','w').write(f'torch=={torch.__version__.split(\"+\")[0]}\ntorchvision=={torchvision.__version__.split(\"+\")[0]}\n')" && \
+    python3 -m pip install --no-cache-dir --prefer-binary -c /tmp/tc.txt \
         "numpy>=1.26.4,<2.0.0" \
         "opencv-python-headless>=4.9.0.80" \
         "scipy>=1.13.0" \
@@ -39,11 +40,11 @@ RUN python3 -m pip install --no-cache-dir --prefer-binary \
         "uvicorn[standard]>=0.32.0" \
         "websockets>=13.1" \
         "onnxruntime-gpu==1.24.4" \
-        "diffusers>=0.32.0" \
-        "transformers>=4.49.0" \
-        "accelerate>=1.2.0" \
+        "diffusers==0.31.0" \
+        "transformers==4.46.3" \
+        "accelerate==1.1.1" \
         "safetensors>=0.4.5" \
-        "huggingface_hub>=0.28.0" \
+        "huggingface_hub>=0.26.2,<1.0.0" \
         "hf_transfer" \
         "sentencepiece>=0.2.0" \
         "einops>=0.8.0" \

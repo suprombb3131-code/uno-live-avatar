@@ -456,7 +456,7 @@ async def health_check(x_worker_secret: str | None = Header(default=None)) -> di
         "personalive_error": PERSONALIVE_HUB.error,
         "wan_vip_loaded": WAN_VIP_HUB.ready,
         "wan_vip_chunk_ms": WAN_VIP_HUB.last_chunk_ms,
-        "wan_vip_error": WAN_VIP_HUB.error,
+        "wan_vip_error": WAN_VIP_HUB.error or WAN_VIP_HUB.last_chunk_error,
         "rvm_loaded": HUB.rvm_sess is not None,
         "presets_cached": list(HUB.presets.keys()),
     }

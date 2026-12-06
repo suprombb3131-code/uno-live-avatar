@@ -149,6 +149,26 @@ def main() -> None:
         pip_cache.mkdir(parents=True, exist_ok=True)
         pip_env = dict(os.environ, TMPDIR=str(TMP_DIR), PIP_CACHE_DIR=str(pip_cache))
 
+        # Lock existing CUDA-matched torch & torchvision so pip NEVER overwrites them with mismatched PyPI builds!
+        constraints_file = TMP_DIR / "torch_constraints.txt"
+        pin_lines: list[str] = []
+        try:
+            import torch as _t
+
+            pin_lines.append(f"torch=={_t.__version__.split('+')[0]}")
+        except Exception:
+            pass
+        try:
+            import torchvision as _tv
+
+            pin_lines.append(f"torchvision=={_tv.__version__.split('+')[0]}")
+        except Exception:
+            pass
+        constraint_args: list[str] = []
+        if pin_lines:
+            constraints_file.write_text("\n".join(pin_lines) + "\n", encoding="utf-8")
+            constraint_args = ["-c", str(constraints_file)]
+
         if TIER == "vip":
             STATUS["stage"] = "installing_vip_wan_wheels"
             run_cmd(
@@ -157,7 +177,9 @@ def main() -> None:
                     "-m",
                     "pip",
                     "install",
+                    "--no-cache-dir",
                     "--prefer-binary",
+                    *constraint_args,
                     "numpy>=1.26.4,<2.0.0",
                     "opencv-python-headless>=4.9.0.80",
                     "scipy>=1.13.0",
@@ -165,11 +187,11 @@ def main() -> None:
                     "uvicorn[standard]>=0.32.0",
                     "websockets>=13.1",
                     "onnxruntime-gpu==1.24.4",
-                    "diffusers>=0.32.0",
-                    "transformers>=4.49.0",
-                    "accelerate>=1.2.0",
+                    "diffusers==0.31.0",
+                    "transformers==4.46.3",
+                    "accelerate==1.1.1",
                     "safetensors>=0.4.5",
-                    "huggingface_hub>=0.28.0",
+                    "huggingface_hub>=0.26.2,<1.0.0",
                     "hf_transfer",
                     "sentencepiece>=0.2.0",
                     "einops>=0.8.0",

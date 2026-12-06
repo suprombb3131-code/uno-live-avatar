@@ -464,7 +464,7 @@ async function startLiveCloudSession() {
     // Wait for RunPod GPU Worker readiness (up to ~4.5 mins on cold 14B/3D weight pull, 0 credits billed!)
     let gpuReady = Boolean(startData.session.ready);
     const bootStart = Date.now();
-    const maxPolls = isVip ? 130 : 95;
+    const maxPolls = isVip ? 220 : 110;
     for (let attempt = 0; attempt < maxPolls && !gpuReady; attempt++) {
       const elapsedSec = Math.floor((Date.now() - bootStart) / 1000);
       const pct = Math.min(91, 24 + Math.round((attempt / (isVip ? 90 : 50)) * 67));

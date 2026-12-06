@@ -583,14 +583,14 @@ export class LiveSessionCoordinator {
       return;
     }
 
-    // 1. Provisioning safety timeout (10 minutes max if pod fails to wake)
-    if (state.status !== 'live' && now - state.startedAt > 600000) {
+    // 1. Provisioning safety timeout (12 minutes max if cold 14B VIP pod is downloading weights)
+    if (state.status !== 'live' && now - state.startedAt > 720000) {
       await this.terminateRoom(state, 'provision_timeout');
       return;
     }
 
-    // 2. Heartbeat disconnect timeout (45s when live, 240s while waiting in lobby)
-    const maxSilenceMs = state.status === 'live' ? 45000 : 240000;
+    // 2. Heartbeat disconnect timeout (45s when live, 540s while waiting in lobby)
+    const maxSilenceMs = state.status === 'live' ? 45000 : 540000;
     if (now - state.lastHeartbeatAt > maxSilenceMs) {
       await this.terminateRoom(state, 'heartbeat_timeout');
       return;
