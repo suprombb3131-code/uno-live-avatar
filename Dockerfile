@@ -57,9 +57,10 @@ COPY gpu-worker/personalive_runner.py /opt/uno-live/personalive_runner.py
 COPY gpu-worker/editalive_wan_runner.py /opt/uno-live/editalive_wan_runner.py
 COPY gpu-worker/server.py /opt/uno-live/server.py
 
-# 3. Pre-bake All 11 HyperReal ONNX Models + Full PersonaLive 3D Diffusion Weights
+# 3. Pre-bake All 11 HyperReal ONNX Models + Full PersonaLive 3D Diffusion Weights (clean cache in same layer!)
 RUN python3 /opt/uno-live/download_models.py /opt/uno-live/models && \
-    python3 -c "from pathlib import Path; from personalive_runner import ensure_personalive_assets; ensure_personalive_assets(Path('/opt/uno-live/models'))"
+    python3 -c "from pathlib import Path; from personalive_runner import ensure_personalive_assets; ensure_personalive_assets(Path('/opt/uno-live/models'))" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/PersonaLive/pretrained_weights/**/.cache /opt/uno-live/models/PersonaLive/.cache
 
 # 4. Pre-bake Character Presets & Photorealistic DSLR Studio Rooms
 COPY cloudflare-worker/public/presets/ /opt/uno-live/models/presets/

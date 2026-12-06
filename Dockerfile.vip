@@ -61,7 +61,8 @@ COPY gpu-worker/editalive_wan_runner.py /opt/uno-live/editalive_wan_runner.py
 COPY gpu-worker/server.py /opt/uno-live/server.py
 
 RUN python3 /opt/uno-live/download_models.py /opt/uno-live/models && \
-    python3 -c "from pathlib import Path; from editalive_wan_runner import ensure_editalive_assets; ensure_editalive_assets(Path('/opt/uno-live/models'))"
+    python3 -c "from pathlib import Path; from editalive_wan_runner import ensure_editalive_assets; ensure_editalive_assets(Path('/opt/uno-live/models'))" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/**/.cache /opt/uno-live/models/EditaLive/.cache
 
 COPY cloudflare-worker/public/presets/ /opt/uno-live/models/presets/
 COPY cloudflare-worker/public/scenes/ /opt/uno-live/models/scenes/

@@ -9,11 +9,6 @@ on:
       - 'gpu-worker/**'
       - '.github/workflows/build-gpu-engine.yml'
   workflow_dispatch:
-    inputs:
-      build_vip:
-        description: 'Also build ~38GB VIP Wan2.2-Animate-14B image'
-        required: false
-        default: 'false'
 
 permissions:
   contents: read
@@ -21,9 +16,10 @@ permissions:
 
 jobs:
   build-standard-3d:
+    name: Build Standard 3D Image (PersonaLive + HyperSwap Pro)
     runs-on: ubuntu-latest
     steps:
-      - name: Free GitHub Runner Disk Space (~110GB Free)
+      - name: Maximize Runner Disk (~112GB Free)
         uses: jlumbroso/free-disk-space@main
         with:
           tool-cache: true
@@ -31,7 +27,11 @@ jobs:
           dotnet: true
           haskell: true
           large-packages: true
+          docker-images: true
           swap-storage: true
+
+      - name: Check Free Disk Space
+        run: df -h
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -43,21 +43,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push All-in-One Standard Image (PersonaLive 3D + HyperSwap Pro)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-standard:v3.0
-            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-standard:latest
+      - name: Build & Push Standard 3D Image Direct to GHCR
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMG="ghcr.io/${OWNER_LC}/uno-live-avatar-standard"
+          DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "${IMG}:v3.0" -t "${IMG}:latest" .
+          docker push "${IMG}:v3.0"
+          docker push "${IMG}:latest"
 
   build-vip-wan:
-    if: ${{ github.event.inputs.build_vip == 'true' }}
+    name: Build VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
     runs-on: ubuntu-latest
     steps:
-      - name: Free GitHub Runner Disk Space (~110GB Free)
+      - name: Maximize Runner Disk (~112GB Free)
         uses: jlumbroso/free-disk-space@main
         with:
           tool-cache: true
@@ -65,7 +63,11 @@ jobs:
           dotnet: true
           haskell: true
           large-packages: true
+          docker-images: true
           swap-storage: true
+
+      - name: Check Free Disk Space
+        run: df -h
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -77,12 +79,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile.vip
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-vip:v3.0
-            ghcr.io/${{ github.repository_owner }}/uno-live-avatar-vip:latest
+      - name: Build & Push VIP 14B Image Direct to GHCR
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMG="ghcr.io/${OWNER_LC}/uno-live-avatar-vip"
+          DOCKER_BUILDKIT=1 docker build -f Dockerfile.vip -t "${IMG}:v3.0" -t "${IMG}:latest" .
+          docker push "${IMG}:v3.0"
+          docker push "${IMG}:latest"

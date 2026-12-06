@@ -291,8 +291,8 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
   const volumeInGb = networkVolumeId ? 0 : (isPrebakedImage ? 0 : Number(settings.volumeInGb || 0));
   const containerDiskInGb =
     targetTier === 'vip'
-      ? (isPrebakedImage ? 40 : 90)
-      : (isPrebakedImage ? 30 : Math.max(50, Number(settings.containerDiskInGb || 50)));
+      ? (isPrebakedImage ? 50 : 90)
+      : (isPrebakedImage ? 35 : Math.max(50, Number(settings.containerDiskInGb || 50)));
 
   const podFetchOrigin = settings.workerDirectOrigin || WORKER_DIRECT_ORIGIN || callbackOrigin;
   const bootstrapCmd = isPrebakedImage
