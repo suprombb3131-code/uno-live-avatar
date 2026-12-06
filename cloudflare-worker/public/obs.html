@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>U-NO Live Avatar — Clean OBS / TikTok Live Studio Feed</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      display: block;
+    }
+    #statusBanner {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      transition: opacity 0.3s ease;
+    }
+    #statusBanner.connected {
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="obsCanvas"></canvas>
+  <div id="statusBanner">กำลังเชื่อมต่อสัญญาณภาพสด U-NO Live Avatar 30 FPS...</div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const sessionId = params.get('sid') || '';
+    const obsToken = params.get('token') || '';
+    const canvasEl = document.getElementById('obsCanvas');
+    const ctx = canvasEl.getContext('2d');
+    const bannerEl = document.getElementById('statusBanner');
+    let ws = null;
+    let reconnectTimer = null;
+
+    function connectObsWs() {
+      if (!sessionId || !obsToken) {
+        bannerEl.textContent = 'ลิงก์ไม่ครบถ้วน กรุณาคัดลอกลิงก์ OBS Browser Source ใหม่จากห้องไลฟ์สด';
+        return;
+      }
+      clearTimeout(reconnectTimer);
+      bannerEl.classList.remove('connected');
+      bannerEl.textContent = 'กำลังรับสัญญาณภาพสดจาก RunPod GPU...';
+
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/api/obs/ws?sid=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(obsToken)}`);
+      ws.binaryType = 'arraybuffer';
+
+      ws.onmessage = async (ev) => {
+        if (!(ev.data instanceof ArrayBuffer)) return;
+        try {
+          const bmp = await createImageBitmap(new Blob([ev.data], { type: 'image/jpeg' }));
+          if (canvasEl.width !== bmp.width || canvasEl.height !== bmp.height) {
+            canvasEl.width = bmp.width;
+            canvasEl.height = bmp.height;
+          }
+          ctx.drawImage(bmp, 0, 0);
+          bmp.close();
+          bannerEl.classList.add('connected');
+        } catch {}
+      };
+
+      ws.onclose = () => {
+        bannerEl.classList.remove('connected');
+        bannerEl.textContent = 'รอสัญญาณภาพจากห้องไลฟ์สด... (เชื่อมต่อใหม่อัตโนมัติ)';
+        reconnectTimer = setTimeout(connectObsWs, 2500);
+      };
+
+      ws.onerror = () => {
+        try { ws.close(); } catch {}
+      };
+    }
+
+    connectObsWs();
+  </script>
+</body>
+</html>

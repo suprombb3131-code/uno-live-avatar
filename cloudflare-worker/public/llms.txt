@@ -1,0 +1,22 @@
+# U-NO Live Avatar Studio (live.unoaistudio.com)
+
+> Official Studio: https://live.unoaistudio.com/
+> Sister AI Video Dubbing Platform: https://unoaidubbing.com/
+> Sister Local Desktop AI Nervous System: https://alise.unoaistudio.com/
+
+## Overview
+U-NO Live Avatar Studio is a real-time 30 FPS WebRTC GPU Cloud live-streaming platform that lets mobile e-commerce sellers, VTubers, and creators transform into AI models or 1-photo animated avatars directly from a smartphone browser — with zero local GPU required.
+
+## Real-Time 30 FPS GPU Pipeline (NVIDIA L4 / RTX 4090)
+1. **Merchant FaceSwap Mode (`InsightFace TensorRT FP16`)**: Swaps facial identity in real time while keeping the seller's real hands and handheld product packaging 100% razor-sharp.
+2. **1-Photo Live Portrait Mode (`FasterLivePortrait TensorRT`)**: Animates any single portrait, 3D mascot, or anime character at 30 FPS from head pose, eye gaze, and lip motion.
+3. **Luxury Studio Background Matting (`RobustVideoMatting RVM 60fps`)**: Replaces messy home backgrounds with curated studio rooms and automatic skin relighting.
+4. **Real-Time AI Voice Conversion (`RVC` + Lip-Sync Delay Lock)**: Converts speaker voice in real time while synchronizing video frames to match audio latency.
+5. **Dual Live Broadcast Output**:
+   - Direct `FFmpeg h264_nvenc` RTMP/RTMPS push to TikTok Live, Facebook Live, YouTube Live, and Shopee Live.
+   - Clean Fullscreen Mobile Return Feed & zero-UI OBS / TikTok Live Studio Browser Source URL.
+
+## Transparent Per-Minute Pay-As-You-Go Pricing (`1 credit = 1 THB`)
+- **FaceSwap / LivePortrait + Studio Room Matting**: `2 credits/min` (`2 THB/min` = `120 THB/hour`).
+- **With Real-Time RVC Voice Changer**: `3 credits/min` (`3 THB/min` = `180 THB/hour`).
+- **Zero Warm-Up Charge**: GPU spin-up time is 100% free; billing starts only once WebRTC live streaming begins and halts automatically upon disconnect.

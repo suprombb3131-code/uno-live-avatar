@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>U-NO Live Avatar — Founder & Admin Control Center</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .admin-wrap {
+      max-width: 1180px;
+      margin: 28px auto 72px;
+      padding: 0 16px;
+      display: grid;
+      gap: 20px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+    .kpi-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+    }
+    .kpi-label {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .kpi-value {
+      font-size: 1.55rem;
+      font-weight: 800;
+      margin-top: 4px;
+    }
+    .admin-section {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px;
+      display: grid;
+      gap: 16px;
+    }
+    .form-2col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 720px) {
+      .form-2col { grid-template-columns: 1fr; }
+    }
+    table.adm-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    table.adm-table th, table.adm-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand">
+      <div class="brand-mark">ADM</div>
+      <div>
+        U-NO LIVE AVATAR — ADMIN
+        <span class="brand-sub">RunPod GPU · Billing · Profit Control</span>
+      </div>
+    </a>
+    <a href="/" class="btn btn-ghost">← กลับหน้าสตูดิโอไลฟ์สด</a>
+  </header>
+
+  <main class="admin-wrap">
+    <!-- Auth Gate -->
+    <section id="loginGate" class="admin-section" style="max-width:480px;margin:30px auto;">
+      <h3>🔐 เข้าสู่ศูนย์ควบคุมเจ้าของแพลตฟอร์ม</h3>
+      <p style="font-size:0.84rem;color:var(--text-muted);">
+        หากเข้าใช้งานครั้งแรก รหัสที่คุณตั้ง (อย่างน้อย 8 ตัวอักษร) จะถูกเข้ารหัส SHA-256 ล็อกเป็นรหัสแอดมินหลักทันทีครับ
+      </p>
+      <div class="field-group">
+        <label for="adminKeyInput">Admin Secret Key</label>
+        <input id="adminKeyInput" class="input-text" type="password" placeholder="กรอกรหัสผ่านผู้ดูแลระบบ">
+      </div>
+      <button id="btnAdminLogin" class="btn btn-primary" type="button">เปิดแดชบอร์ดจัดการระบบ</button>
+    </section>
+
+    <!-- Dashboard Content -->
+    <div id="adminDashboard" style="display:none;gap:20px;flex-direction:column;">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">ยอดขายเติมเครดิตสะสม</div>
+          <div id="kpiRevenue" class="kpi-value" style="color:#4ade80;">0 ฿</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">เครดิตที่ถูกใช้ไลฟ์แล้ว</div>
+          <div id="kpiBurned" class="kpi-value" style="color:#f472b6;">0 เครดิต</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">ต้นทุน RunPod + TURN โดยประมาณ</div>
+          <div id="kpiCost" class="kpi-value" style="color:#fbbf24;">0.00 ฿</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">กำไรสุทธิจากการไลฟ์ (Margin)</div>
+          <div id="kpiProfit" class="kpi-value" style="color:#38bdf8;">0.00 ฿ (76%)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">จำนวนสมาชิก / นาทีไลฟ์รวม</div>
+          <div id="kpiUsers" class="kpi-value">0 คน / 0 นาที</div>
+        </div>
+      </div>
+
+      <!-- Active Live Sessions -->
+      <section class="admin-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>🔴 ห้องไลฟ์สดที่กำลังเปิดใช้งานอยู่ตอนนี้</h3>
+          <button id="btnRefreshAdm" class="btn btn-ghost" type="button">🔄 รีเฟรชข้อมูลสด</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="adm-table">
+            <thead>
+              <tr>
+                <th>Session ID</th>
+                <th>ผู้ใช้</th>
+                <th>โหมด / RVC</th>
+                <th>เรต/นาที</th>
+                <th>นาทีที่ตัดแล้ว</th>
+                <th>RunPod ID</th>
+                <th>จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="activeSessionsBody">
+              <tr><td colspan="7" style="color:var(--text-muted);">ไม่มีห้องไลฟ์สดที่กำลังรันอยู่ (ต้นทุนขณะนี้ = 0 บาท/วินาที)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RunPod + Stripe + Pricing Configuration -->
+      <section class="admin-section">
+        <h3>⚙️ ตั้งค่า RunPod GPU, เรตเครดิต, Stripe PromptPay & WebRTC TURN</h3>
+        <div class="form-2col">
+          <div class="field-group">
+            <label>RUNPOD_API_KEY <span id="maskRunpod" style="color:#4ade80;"></span></label>
+            <input id="cfgRunpodKey" class="input-text" type="password" placeholder="เว้นว่างไว้หากไม่ต้องการเปลี่ยนคีย์เดิม">
+          </div>
+          <div class="field-group">
+            <label>รุ่นการ์ดจอ RunPod (ต้นทุนเฉลี่ย ~0.20–0.52 บาท/นาที)</label>
+            <select id="cfgGpuType" class="input-text">
+              <option value="NVIDIA L4">NVIDIA L4 (24GB Secure — แนะนำ ~0.40฿/นาที มีชิป NVENC)</option>
+              <option value="NVIDIA GeForce RTX 4090">RTX 4090 (24GB แรงสุด ~0.20–0.52฿/นาที)</option>
+              <option value="NVIDIA RTX 4000 Ada Generation">RTX 4000 Ada (20GB ประหยัดสุด ~0.16฿/นาที)</option>
+              <option value="NVIDIA L40S">NVIDIA L40S (48GB รองรับหลายห้อง ~0.64฿/นาที)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>เกรดคลาวด์ RunPod</label>
+            <select id="cfgCloudType" class="input-text">
+              <option value="SECURE">SECURE Cloud (Data Center เสถียรสูงสุด)</option>
+              <option value="COMMUNITY">COMMUNITY Cloud (ประหยัดต้นทุนสุด)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>จำนวนห้องไลฟ์สูงสุดต่อการ์ดจอ 1 ใบ (Multi-Session Sharing)</label>
+            <input id="cfgMaxSessions" class="input-text" type="number" min="1" max="5" value="3">
+          </div>
+          <div class="field-group">
+            <label>หน่วงเวลาก่อนคืนการ์ดจออัตโนมัติ (วินาที — ค่าเริ่มต้น 180s = 3 นาที)</label>
+            <input id="cfgIdleGraceSec" class="input-text" type="number" min="0" max="1800" value="180">
+          </div>
+          <div class="field-group">
+            <label>All-in-One Docker Image สำเร็จรูป (เช่น ghcr.io/&lt;user&gt;/uno-live-avatar-engine:latest)</label>
+            <input id="cfgDockerImage" class="input-text" type="text" placeholder="ghcr.io/.../uno-live-avatar-engine:latest">
+          </div>
+          <div class="field-group">
+            <label>Warm Pod URL (กรณีเปิด Pod ทิ้งไว้ให้คนเข้าไวใน 0.3 วินาที — ไม่บังคับ)</label>
+            <input id="cfgWarmPodUrl" class="input-text" type="text" placeholder="เช่น https://xxxxxx-8765.proxy.runpod.net">
+          </div>
+          <div class="field-group">
+            <label>Reusable Pod ID (กรณีมี Pod ที่โหลดโมเดลเก็บไว้แล้ว สั่งปลุก/สั่งหลับอัตโนมัติ)</label>
+            <input id="cfgReusablePodId" class="input-text" type="text" placeholder="เช่น abcdef123456">
+          </div>
+          <div class="field-group">
+            <label>STRIPE_SECRET_KEY (สำหรับสร้าง PromptPay QR อัตโนมัติ) <span id="maskStripe" style="color:#4ade80;"></span></label>
+            <input id="cfgStripeKey" class="input-text" type="password" placeholder="sk_live_... (เว้นว่างหากใช้ค่าเดิม)">
+          </div>
+          <div class="field-group">
+            <label>เครดิตแจกฟรีสำหรับสมาชิกใหม่ (ตั้ง 0 เพื่อปิดแจกฟรี)</label>
+            <input id="cfgWelcomeBonus" class="input-text" type="number" min="0" max="100" value="6">
+          </div>
+          <div class="field-group">
+            <label>เรตพื้นฐาน: เปลี่ยนหน้า + ฉากห้องหรู (เครดิต/นาที)</label>
+            <input id="cfgRateBase" class="input-text" type="number" min="1" max="50" value="2">
+          </div>
+          <div class="field-group">
+            <label>เรตพิเศษ: เมื่อเปิดเปลี่ยนเสียง RVC เรียลไทม์ (เครดิต/นาที)</label>
+            <input id="cfgRateRvc" class="input-text" type="number" min="1" max="50" value="3">
+          </div>
+          <div class="field-group">
+            <label>Cloudflare Realtime TURN Key ID (ทะลุเน็ตมือถือ 4G/5G — ไม่บังคับ)</label>
+            <input id="cfgTurnKeyId" class="input-text" type="text" placeholder="TURN Key ID">
+          </div>
+          <div class="field-group">
+            <label>Cloudflare Realtime TURN API Token <span id="maskTurn" style="color:#4ade80;"></span></label>
+            <input id="cfgTurnToken" class="input-text" type="password" placeholder="TURN API Token">
+          </div>
+        </div>
+        <button id="btnSaveSettings" class="btn btn-primary" type="button" style="justify-self:start;padding:12px 24px;">
+          💾 บันทึกการตั้งค่าระบบทั้งหมด
+        </button>
+      </section>
+
+      <!-- Manual Credit Grant & Recent Users -->
+      <section class="admin-section">
+        <h3>🎁 เติม/ปรับยอดเครดิตให้สมาชิกโดยตรง</h3>
+        <div class="form-2col">
+          <div class="field-group">
+            <label>อีเมลสมาชิก</label>
+            <input id="grantEmail" class="input-text" type="email" placeholder="customer@example.com">
+          </div>
+          <div class="field-group">
+            <label>จำนวนเครดิตที่ต้องการเพิ่ม (ใส่เครื่องหมายลบเพื่อลด)</label>
+            <input id="grantAmount" class="input-text" type="number" value="50">
+          </div>
+        </div>
+        <button id="btnGrantCredits" class="btn btn-primary" type="button" style="justify-self:start;">
+          ➕ ปรับยอดเครดิตทันที
+        </button>
+
+        <div style="overflow-x:auto;margin-top:10px;">
+          <table class="adm-table">
+            <thead>
+              <tr>
+                <th>อีเมล</th>
+                <th>ชื่อช่อง</th>
+                <th>เครดิตคงเหลือ</th>
+                <th>ยอดเติมสะสม</th>
+                <th>นาทีไลฟ์สะสม</th>
+              </tr>
+            </thead>
+            <tbody id="usersBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toastBar" class="toast-bar"></div>
+
+  <script>
+    let adminKey = sessionStorage.getItem('uno_live_admin_key') || '';
+    const $ = (id) => document.getElementById(id);
+
+    function toast(msg) {
+      const b = $('toastBar');
+      b.textContent = msg;
+      b.classList.add('show');
+      setTimeout(() => b.classList.remove('show'), 3200);
+    }
+
+    async function loadOverview() {
+      const res = await fetch('/api/admin/overview', {
+        headers: { 'X-Admin-Key': adminKey },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        toast(data.error || 'รหัสแอดมินไม่ถูกต้อง');
+        return false;
+      }
+      sessionStorage.setItem('uno_live_admin_key', adminKey);
+      $('loginGate').style.display = 'none';
+      $('adminDashboard').style.display = 'flex';
+
+      if (data.bootstrapped) {
+        toast('🔐 ตั้งค่ารหัสผ่านแอดมินหลักครั้งแรกสำเร็จ!');
+      }
+
+      const m = data.metrics;
+      $('kpiRevenue').textContent = `${m.totalRevenueThb.toLocaleString()} ฿`;
+      $('kpiBurned').textContent = `${m.totalCreditsBurned.toLocaleString()} เครดิต`;
+      $('kpiCost').textContent = `${m.totalEstGpuCostThb.toFixed(2)} ฿`;
+      $('kpiProfit').textContent = `${m.estNetProfitThb.toFixed(2)} ฿ (${m.grossMarginPct}%)`;
+      $('kpiUsers').textContent = `${m.totalUsers} คน / ${m.totalMinutesStreamed} นาที`;
+
+      const s = data.settings;
+      $('cfgGpuType').value = s.gpuTypeId || 'NVIDIA L4';
+      $('cfgCloudType').value = s.cloudType || 'SECURE';
+      $('cfgMaxSessions').value = s.maxSessionsPerPod || 3;
+      $('cfgIdleGraceSec').value = s.idleGraceSeconds ?? 180;
+      $('cfgDockerImage').value = s.dockerImage || '';
+      $('cfgWarmPodUrl').value = s.warmPodUrl || '';
+      $('cfgReusablePodId').value = s.reusablePodId || '';
+      $('cfgWelcomeBonus').value = s.welcomeBonusCredits ?? 6;
+      $('cfgRateBase').value = s.rateBasePerMin || 2;
+      $('cfgRateRvc').value = s.rateRvcPerMin || 3;
+      $('cfgTurnKeyId').value = s.cfTurnKeyId || '';
+      $('maskRunpod').textContent = s.hasRunpodKey ? `(ตั้งค่าแล้ว: ${s.runpodApiKeyMasked})` : '(ยังไม่ตั้งค่า)';
+      $('maskStripe').textContent = s.hasStripeKey ? `(ตั้งค่าแล้ว: ${s.stripeSecretKeyMasked})` : '(ยังไม่ตั้งค่า)';
+      $('maskTurn').textContent = s.hasTurnToken ? '(ตั้งค่าแล้ว)' : '';
+
+      const actBody = $('activeSessionsBody');
+      if (!data.activeSessions.length) {
+        actBody.innerHTML = '<tr><td colspan="7" style="color:#94a3b8;">ไม่มีห้องไลฟ์สดที่กำลังรันอยู่ (ต้นทุนขณะนี้ = 0 บาท/วินาที)</td></tr>';
+      } else {
+        actBody.innerHTML = data.activeSessions
+          .map(
+            (r) => `<tr>
+              <td><code>${r.id}</code></td>
+              <td>${r.email || r.user_id}</td>
+              <td>${r.engine_mode} ${r.rvc_enabled ? '+ RVC' : ''}</td>
+              <td>${r.rate_per_min}฿/นาที</td>
+              <td>${r.billed_minutes} นาที (${r.credits_charged}฿)</td>
+              <td><code>${r.pod_id}</code></td>
+              <td><button class="btn btn-danger" style="padding:4px 10px;font-size:0.78rem;" onclick="forceStop('${r.id}')">ปิดห้อง</button></td>
+            </tr>`
+          )
+          .join('');
+      }
+
+      $('usersBody').innerHTML = (data.recentUsers || [])
+        .map(
+          (u) => `<tr>
+            <td>${u.email}</td>
+            <td>${u.display_name}</td>
+            <td><strong>${u.credits}</strong></td>
+            <td>${u.total_topped_up} ฿</td>
+            <td>${u.total_minutes_streamed} นาที</td>
+          </tr>`
+        )
+        .join('');
+
+      return true;
+    }
+
+    window.forceStop = async (sessionId) => {
+      await fetch('/api/admin/force-stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+        body: JSON.stringify({ sessionId }),
+      });
+      toast('สั่งปิดห้องและคืนเครื่อง RunPod เรียบร้อย');
+      loadOverview();
+    };
+
+    $('btnAdminLogin').onclick = () => {
+      adminKey = $('adminKeyInput').value.trim();
+      loadOverview();
+    };
+    $('btnRefreshAdm').onclick = () => loadOverview();
+
+    $('btnSaveSettings').onclick = async () => {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+        body: JSON.stringify({
+          runpodApiKey: $('cfgRunpodKey').value.trim(),
+          gpuTypeId: $('cfgGpuType').value,
+          cloudType: $('cfgCloudType').value,
+          maxSessionsPerPod: Number($('cfgMaxSessions').value),
+          idleGraceSeconds: Number($('cfgIdleGraceSec').value),
+          dockerImage: $('cfgDockerImage').value.trim(),
+          warmPodUrl: $('cfgWarmPodUrl').value.trim(),
+          reusablePodId: $('cfgReusablePodId').value.trim(),
+          stripeSecretKey: $('cfgStripeKey').value.trim(),
+          welcomeBonusCredits: Number($('cfgWelcomeBonus').value),
+          rateBasePerMin: Number($('cfgRateBase').value),
+          rateRvcPerMin: Number($('cfgRateRvc').value),
+          cfTurnKeyId: $('cfgTurnKeyId').value.trim(),
+          cfTurnApiToken: $('cfgTurnToken').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        $('cfgRunpodKey').value = '';
+        $('cfgStripeKey').value = '';
+        $('cfgTurnToken').value = '';
+        toast('✅ บันทึกการตั้งค่าระบบเรียบร้อย!');
+        loadOverview();
+      } else {
+        toast(data.error || 'บันทึกไม่สำเร็จ');
+      }
+    };
+
+    $('btnGrantCredits').onclick = async () => {
+      const res = await fetch('/api/admin/grant-credits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+        body: JSON.stringify({
+          email: $('grantEmail').value.trim(),
+          credits: Number($('grantAmount').value),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast(`✅ ปรับยอด ${data.email} สำเร็จ! คงเหลือ ${data.newBalance} เครดิต`);
+        loadOverview();
+      } else {
+        toast(data.error || 'ปรับยอดไม่สำเร็จ');
+      }
+    };
+
+    if (adminKey) loadOverview();
+  </script>
+</body>
+</html>

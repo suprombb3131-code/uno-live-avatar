@@ -1,0 +1,18 @@
+{
+  "name": "U-NO Live Avatar Studio",
+  "short_name": "U-NO Live",
+  "description": "แพลตฟอร์มไลฟ์สดเปลี่ยนหน้าและตัวละคร AI เรียลไทม์ 30 FPS บนมือถือ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060913",
+  "theme_color": "#060913",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

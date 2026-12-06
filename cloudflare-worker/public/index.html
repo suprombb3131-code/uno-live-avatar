@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>U-NO Live Avatar Studio — แพลตฟอร์มไลฟ์สดเปลี่ยนหน้า & ตัวละคร AI เรียลไทม์ 30 FPS บนมือถือ</title>
+  <meta name="description" content="เปลี่ยนมือถือเครื่องเดียวเป็นสตูดิโอไลฟ์สด AI 30 FPS สลับใบหน้าแม่ค้าถือสินค้าจริงคมชัด ขยับภาพนิ่ง FasterLivePortrait ตัดฉากห้องหรู เปลี่ยนเสียง RVC และยิงออก TikTok / Facebook / YouTube / OBS เริ่มต้นเพียง 2 เครดิต(บาท)/นาที สมัครใหม่ทดลองไลฟ์ฟรี!">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <link rel="canonical" href="https://live.unoaistudio.com/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#060913">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="U-NO Live Avatar Studio">
+  <meta property="og:locale" content="th_TH">
+  <meta property="og:url" content="https://live.unoaistudio.com/">
+  <meta property="og:title" content="U-NO Live Avatar Studio — ไลฟ์สดเปลี่ยนหน้า & ตัวละคร AI 30 FPS ผ่านมือถือเครื่องเดียว">
+  <meta property="og:description" content="ไม่ต้องแต่งหน้า ไม่ต้องจัดห้อง! เปิดมือถือสวมร่างนางแบบ AI ชูสินค้าจริงคมชัด 100% ยิงสดออก TikTok / Facebook / YouTube / OBS เพียงนาทีละ 2 บาท">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="U-NO Live Avatar Studio — ไลฟ์สดเปลี่ยนหน้า & ตัวละคร AI 30 FPS">
+  <meta name="twitter:description" content="ไลฟ์สดขายของสวมร่างนางแบบ AI 30 FPS บน GPU Cloud ตัดเครดิตรายนาที เริ่มต้น 2 บาท/นาที">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://live.unoaistudio.com/#org",
+        "name": "U-NO AI STUDIO",
+        "url": "https://live.unoaistudio.com/",
+        "sameAs": [
+          "https://unoaidubbing.com/",
+          "https://alise.unoaistudio.com/"
+        ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "U-NO Live Avatar Studio",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web, iOS, Android, Windows, macOS",
+        "url": "https://live.unoaistudio.com/",
+        "description": "แพลตฟอร์มคลาวด์ไลฟ์สดเปลี่ยนใบหน้าและตัวละคร AI แบบเรียลไทม์ 30 FPS ผ่าน WebRTC GPU Cloud รองรับแม่ค้าถือสินค้าจริง ตัดฉากสตูดิโอหรู เปลี่ยนเสียง RVC และยิงสตรีม RTMP / OBS",
+        "offers": [
+          {
+            "@type": "Offer",
+            "name": "โหมดเปลี่ยนหน้า + ฉากห้องหรู (FaceSwap / FasterLivePortrait + RVM)",
+            "price": "2",
+            "priceCurrency": "THB",
+            "description": "คิดตามเวลาไลฟ์จริง 2 เครดิต (2 บาท) ต่อนาที ไม่คิดเงินช่วงอุ่นเครื่อง GPU"
+          },
+          {
+            "@type": "Offer",
+            "name": "โหมดเปลี่ยนหน้า + ฉากห้องหรู + เปลี่ยนเสียงพูด AI เรียลไทม์ (RVC)",
+            "price": "3",
+            "priceCurrency": "THB",
+            "description": "คิดตามเวลาไลฟ์จริง 3 เครดิต (3 บาท) ต่อนาที พร้อมระบบล็อกปากตรงเสียงอัตโนมัติ"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "ถือซองสินค้าจริงชูหน้ากล้อง ตัวหนังสือจะเบลอไหม?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "ไม่เบลอ 100% ครับ ในโหมดแม่ค้าโชว์สินค้าจริง (FaceSwap TensorRT) ระบบสลับเฉพาะใบหน้าและตัดฉากหลังด้วย RVM ส่วนมือและซองสินค้าในมือเป็นภาพจริงจากกล้องมือถือ ทำให้ฉลากและตัวหนังสือคมกริบทุกตัวอักษร"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "บัญชี TikTok ยังไม่มีปุ่ม RTMP Stream Key ไลฟ์สดยังไง?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "กดปุ่ม โหมดเต็มจอไร้ปุ่ม (Clean Feed) บนมือถือ หรือคัดลอกลิงก์ OBS / TikTok Live Studio Browser Source ไปวางในโปรแกรมไลฟ์สดได้ทันที พร้อมรองรับการยิง RTMP ตรงเข้า Facebook, YouTube และ TikTok สำหรับบัญชีที่มีคีย์"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar">
+    <a href="/" class="brand">
+      <div class="brand-mark">LIVE</div>
+      <div>
+        U-NO LIVE AVATAR
+        <span class="brand-sub">Real-Time 30 FPS GPU Cloud Studio</span>
+      </div>
+    </a>
+
+    <div class="topbar-right">
+      <button id="btnWallet" class="wallet-pill" type="button">
+        <span>💎</span>
+        <span id="walletCreditsText">ทดลองฟรี 6 เครดิต</span>
+        <span style="opacity:0.8;font-size:0.78rem;">+ เติม</span>
+      </button>
+      <button id="btnAuth" class="btn btn-ghost" type="button">เข้าสู่ระบบ / สมัครรับฟรี</button>
+    </div>
+  </header>
+
+  <!-- Main Studio Grid -->
+  <main class="studio-shell">
+    <!-- Left Column: 9:16 Mobile Live Stage -->
+    <section class="stage-column" aria-label="จอแสดงผลไลฟ์สด">
+      <div id="videoStage" class="video-stage">
+        <div id="stageBgPreview" class="stage-bg-preview"></div>
+        <video id="stageVideo" class="stage-video mirrored" autoplay playsinline muted></video>
+        <canvas id="stageCanvas" class="stage-video stage-canvas" style="display:none;"></canvas>
+
+        <!-- GPU Boot & Connection Progress Overlay -->
+        <div id="bootOverlay" class="boot-overlay" style="display:none;">
+          <div class="boot-spinner"></div>
+          <div id="bootTitleText" class="boot-title">⚡ กำลังเชื่อมการ์ดจอ NVIDIA L4...</div>
+          <div id="bootSubText" class="boot-sub">เตรียมโมเดล FaceSwap FP16 + ตัดฉากห้องหรู (ฟรี 0 เครดิต)</div>
+          <div class="boot-bar-track">
+            <div id="bootBarFill" class="boot-bar-fill" style="width:15%;"></div>
+          </div>
+        </div>
+
+        <!-- Placeholder before camera starts -->
+        <div id="stagePlaceholder" class="stage-placeholder">
+          <div style="font-size:3rem;margin-bottom:10px;">📱✨</div>
+          <h1 style="font-size:1.22rem;font-weight:800;margin-bottom:8px;">
+            สตูดิโอไลฟ์สดแปลงโฉม AI 30 FPS
+          </h1>
+          <p style="font-size:0.86rem;color:#cbd5e1;margin-bottom:18px;max-width:300px;">
+            เปิดกล้องเช็กมุมสินค้าและฉากหลังได้ <strong>ฟรี 0 เครดิต</strong> เริ่มตัดเครดิตเฉพาะตอนกดเชื่อม GPU ไลฟ์จริงเท่านั้น
+          </p>
+          <button id="btnPreviewCam" class="btn btn-primary" type="button">
+            📷 เปิดกล้องเช็กมุมฟรี (0฿)
+          </button>
+        </div>
+
+        <!-- Top HUD -->
+        <div class="stage-hud-top">
+          <div id="liveStatusBadge" class="hud-badge">
+            <span class="pulse-dot"></span>
+            <span id="liveStatusText">โหมดเตรียมพร้อม (ฟรี)</span>
+          </div>
+          <div id="liveTimerBadge" class="hud-badge" style="display:none;">
+            ⏱️ <span id="liveTimerText">00:00</span> · <span id="liveBurnedText">0</span> เครดิต
+          </div>
+        </div>
+
+        <!-- Bottom HUD -->
+        <div class="stage-hud-bottom">
+          <div style="display:flex;gap:6px;">
+            <button id="btnFlipCam" class="icon-pill" type="button" title="สลับกล้องหน้า/หลัง">🔄 สลับกล้อง</button>
+            <button id="btnAspect" class="icon-pill" type="button" title="สลับแนวตั้ง 9:16 / แนวนอน 16:9">📐 9:16</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="btnCopyObs" class="icon-pill" type="button" style="display:none;">🔗 ลิงก์ OBS</button>
+            <button id="btnCleanFeed" class="icon-pill" type="button" title="ซ่อนปุ่มทั้งหมดเต็มจอ (แตะ 2 ครั้งเพื่อออก)">📱 เต็มจอไร้ปุ่ม</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-actions-bar">
+        <button id="btnGoLive" class="btn-go-live" type="button">
+          🚀 เริ่มไลฟ์สดผ่าน GPU Cloud (2 เครดิต/นาที)
+        </button>
+        <p id="stageSubHint" style="font-size:0.78rem;color:var(--text-muted);text-align:center;">
+          💡 ฟรีช่วงอุ่นเครื่อง GPU · เน็ตหลุดหรือปิดหน้าจอ ระบบหยุดตัดเครดิตและคืนเครื่องให้อัตโนมัติ
+        </p>
+      </div>
+    </section>
+
+    <!-- Right Column: Real-Time Hot-Swap Controls -->
+    <section class="controls-column" aria-label="แผงตั้งค่าตัวละคร ฉาก เสียง และ RTMP">
+      <div class="rate-banner">
+        <div>
+          <div style="font-size:0.78rem;color:#cbd5e1;font-weight:600;">อัตราค่าบริการตามออปชันที่คุณเลือก</div>
+          <div id="activeOptionSummary" style="font-size:0.9rem;font-weight:700;color:#fff;">
+            สลับใบหน้าแม่ค้า + ตัดฉากห้องหรู (ใช้เสียงจริง)
+          </div>
+        </div>
+        <div class="rate-price-tag">
+          <span id="currentRateNum">2</span> เครดิต/นาที
+          <span style="display:block;font-size:0.73rem;color:#94a3b8;font-weight:500;text-align:right;">
+            (1 เครดิต = 1 บาท)
+          </span>
+        </div>
+      </div>
+
+      <!-- 4 Control Tabs -->
+      <nav class="tabs-nav" role="tablist">
+        <button class="tab-btn active" data-tab="tab-character" type="button">🎭 1. ตัวละคร AI</button>
+        <button class="tab-btn" data-tab="tab-scene" type="button">🏠 2. ฉากห้อง & ผิว</button>
+        <button class="tab-btn" data-tab="tab-voice" type="button">🎙️ 3. เปลี่ยนเสียง</button>
+        <button class="tab-btn" data-tab="tab-rtmp" type="button">📡 4. ยิงออกไลฟ์สด</button>
+      </nav>
+
+      <!-- TAB 1: Character & Engine Mode -->
+      <div id="tab-character" class="tab-pane active">
+        <div class="mode-switch-grid">
+          <div class="mode-card selected" data-engine="faceswap">
+            <h4>🛍️ โหมดแม่ค้าถือสินค้าจริง (HyperSwap 256 Pro)</h4>
+            <p>สลับหน้าคมชัดไร้ขอบ เกลี่ยสีผิวเข้ากับคออัตโนมัติ มือและซองสินค้าในมือไม่เบลอ ตัวหนังสือคมกริบ 100%</p>
+          </div>
+          <div class="mode-card" data-engine="liveportrait">
+            <h4>👑 โหมดสวมร่างทั้งหัว & ทรงผม (Neural 512px)</h4>
+            <p>เปลี่ยนทั้งทรงผม รูปหัว คอ และชุดเป็นนางแบบเต็มตัว! ผู้ชายหรือใส่ชุดนอนก็สวมร่างนางแบบสาวพูดสดได้เนียนกริบ</p>
+          </div>
+        </div>
+
+        <label class="upload-box" for="charFileInput">
+          ➕ อัปโหลดรูปหน้าตัวละคร / นางแบบของคุณเอง (JPG, PNG — แนะนำรูปหน้าตรงยิ้มเห็นฟันเล็กน้อย)
+          <input id="charFileInput" type="file" accept="image/jpeg,image/png,image/webp" style="display:none;">
+        </label>
+
+        <div id="characterGrid" class="preset-grid"></div>
+      </div>
+
+      <!-- TAB 2: Studio Scene & Beauty Relighting -->
+      <div id="tab-scene" class="tab-pane">
+        <div class="field-group">
+          <div style="display:flex;justify-content:space-between;">
+            <label for="beautySlider">✨ ระดับเกลี่ยผิวออร่า & ปรับแสงหน้ากลืนกับฉาก</label>
+            <span id="beautyValText" style="font-size:0.85rem;font-weight:700;color:#f9a8d4;">75%</span>
+          </div>
+          <input id="beautySlider" type="range" min="0" max="100" value="75" style="accent-color:#ec4899;width:100%;">
+        </div>
+
+        <label class="upload-box" for="sceneFileInput">
+          🖼️ อัปโหลดภาพฉากห้องสตูดิโอ / ป้ายร้านของคุณเอง (JPG, PNG)
+          <input id="sceneFileInput" type="file" accept="image/jpeg,image/png,image/webp" style="display:none;">
+        </label>
+
+        <div id="sceneGrid" class="preset-grid"></div>
+      </div>
+
+      <!-- TAB 3: RVC Real-Time Voice Changer -->
+      <div id="tab-voice" class="tab-pane">
+        <div id="rvcCard" class="rvc-toggle-card">
+          <div>
+            <h4 style="font-size:0.98rem;margin-bottom:4px;">🎙️ เปิดใช้งานเปลี่ยนเสียงพูด AI เรียลไทม์ (RVC)</h4>
+            <p style="font-size:0.82rem;color:var(--text-muted);">
+              เปลี่ยนเสียงผู้ชายเป็นเสียงแม่ค้าสาวหวาน หรือเปลี่ยนโทนเสียงใหม่ พร้อมระบบ <strong>Lip-Sync Lock</strong> หน่วงภาพให้ตรงกับเสียงเป๊ะ 100% (เรตปรับจาก 2 เป็น <strong>3 เครดิต/นาที</strong>)
+            </p>
+          </div>
+          <label class="switch" aria-label="เปิดเปลี่ยนเสียง RVC">
+            <input id="rvcToggle" type="checkbox">
+            <span class="slider-sw"></span>
+          </label>
+        </div>
+
+        <div id="voiceListWrap" class="field-group" style="opacity:0.55;pointer-events:none;">
+          <label for="rvcVoiceSelect">เลือกโทนเสียงพากย์สด (สลับระหว่างไลฟ์ได้ทันที)</label>
+          <select id="rvcVoiceSelect" class="input-text"></select>
+        </div>
+      </div>
+
+      <!-- TAB 4: Dual Live Output (RTMP + Clean Feed / OBS) -->
+      <div id="tab-rtmp" class="tab-pane">
+        <div style="background:rgba(6,182,212,0.09);border:1px solid rgba(6,182,212,0.3);border-radius:14px;padding:14px;font-size:0.84rem;">
+          <strong>✅ ส่งสัญญาณออกพร้อมกัน 2 ช่องทางอัตโนมัติ:</strong>
+          <ul style="margin-top:6px;padding-left:18px;color:#cbd5e1;">
+            <li><strong>ช่องทางที่ 1 (สำหรับคนไม่มี Stream Key):</strong> ภาพที่แปลงเสร็จจะส่งกลับมาที่จอด้านซ้าย กดปุ่ม <em>“📱 เต็มจอไร้ปุ่ม”</em> บนมือถือ หรือคัดลอก <em>“🔗 ลิงก์ OBS Browser Source”</em> ไปใส่ TikTok Live Studio / OBS ได้เลย</li>
+            <li><strong>ช่องทางที่ 2 (ยิงตรงจาก RunPod NVENC):</strong> กรอก RTMP URL + Stream Key ด้านล่างเพื่อให้เซิร์ฟเวอร์ยิงภาพ 30 FPS ออก Facebook / YouTube / TikTok / Shopee โดยไม่เปลืองเน็ตขาออกมือถือ!</li>
+          </ul>
+        </div>
+
+        <div id="rtmpPresetBar" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+
+        <div class="field-group">
+          <label for="rtmpServerInput">RTMP / RTMPS Server URL</label>
+          <input id="rtmpServerInput" class="input-text" type="text" placeholder="เช่น rtmps://live-api-s.facebook.com:443/rtmp/">
+        </div>
+
+        <div class="field-group">
+          <label for="rtmpKeyInput">Stream Key (รหัสสตรีมสด)</label>
+          <input id="rtmpKeyInput" class="input-text" type="password" placeholder="วาง Stream Key ของคุณที่นี่">
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="btnToggleRtmp" class="btn btn-primary" type="button" style="flex:1;">
+            📡 บันทึก & เตรียมยิงออก RTMP ทันทีที่ไลฟ์
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Below-the-Fold Value Comparison & FAQ (SEO + GEO Optimized) -->
+  <section class="seo-section">
+    <div class="seo-card">
+      <h2>ทำไมแม่ค้าออนไลน์และครีเอเตอร์ยุคใหม่ถึงย้ายมาไลฟ์ผ่าน U-NO Live Avatar?</h2>
+      <p style="color:var(--text-muted);font-size:0.94rem;">
+        ขับเคลื่อนด้วยสถาปัตยกรรม <strong>Hybrid Real-Time 30 FPS</strong> บนการ์ดจอ Data Center (NVIDIA L4 / RTX 4090) คิดตามเวลาใช้งานจริงรายนาที ไม่มีค่ารายเดือนผูกมัด
+      </p>
+      <div style="overflow-x:auto;">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>เปรียบเทียบต้นทุนและความสะดวก</th>
+              <th>จ้างพิธีกรไลฟ์สดทั่วไป</th>
+              <th>U-NO Live Avatar Studio</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>ต้นทุนต่อชั่วโมง</td>
+              <td>300 – 500 บาท / ชั่วโมง</td>
+              <td><strong>120 บาท / ชั่วโมง (2 เครดิต/นาที)</strong></td>
+            </tr>
+            <tr>
+              <td>เตรียมแต่งหน้า / จัดไฟ / จัดฉากห้อง</td>
+              <td>ใช้เวลาเตรียมตัว 1–2 ชั่วโมง</td>
+              <td><strong>0 นาที (ตัดฉากใส่สตูดิโอหรูสดๆ อัตโนมัติ)</strong></td>
+            </tr>
+            <tr>
+              <td>ชูซองสินค้าจริงหน้ากล้อง</td>
+              <td>คมชัด</td>
+              <td><strong>คมชัด 100% (มือจริง + ฉลากไม่เบลอ)</strong></td>
+            </tr>
+            <tr>
+              <td>เปลี่ยนเสียงผู้ชายเป็นแม่ค้าสาวหวาน</td>
+              <td>ทำไม่ได้</td>
+              <td><strong>เปิดสวิตช์ RVC เรียลไทม์ (3 เครดิต/นาที)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="seo-card">
+      <h2>คำถามที่พบบ่อย (FAQ)</h2>
+      <div class="faq-grid">
+        <div class="faq-item">
+          <h3>ชูซองสินค้าหรือครีมหน้ากล้อง ตัวหนังสือจะละลายไหม?</h3>
+          <p>ในโหมดแม่ค้าถือสินค้าจริง (FaceSwap TensorRT) AI จะเปลี่ยนเฉพาะใบหน้าและตัดฉากหลังห้อง ส่วนมือและซองสินค้าเป็นภาพจริงจากกล้องมือถือ ฉลากภาษาไทยจึงคมชัดทุกตัวอักษรครับ</p>
+        </div>
+        <div class="faq-item">
+          <h3>ตอนรอปลุกเครื่องการ์ดจอ เสียเครดิตไหม?</h3>
+          <p>ไม่เสียแม้แต่เครดิตเดียวครับ! ระบบเริ่มนับนาทีแรกเมื่อภาพ WebRTC เชื่อมต่อเข้าสถานะ LIVE สำเร็จแล้วเท่านั้น และหยุดตัดทันทีเมื่อกดวางหรือเน็ตหลุดเกิน 45 วินาที</p>
+        </div>
+        <div class="faq-item">
+          <h3>เครือข่าย U-NO AI STUDIO มีระบบอะไรบ้าง?</h3>
+          <p>นอกจากสตูดิโอไลฟ์สดหน้านี้ เรายังมี <a href="https://unoaidubbing.com/" style="color:#f472b6;text-decoration:underline;">U-NO AI Dubbing Studio</a> (พากย์เสียงวิดีโอ 94 ภาษา) และ <a href="https://alise.unoaistudio.com/" style="color:#38bdf8;text-decoration:underline;">ALISE Desktop AI</a> (ผู้ช่วยระบบประสาทอัจฉริยะ ฟรีตลอดชีพ)</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal-backdrop">
+    <div class="modal-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 id="authModalTitle">สมัครสมาชิกใหม่ (รับฟรี 6 เครดิต!)</h3>
+        <button class="btn btn-ghost" onclick="closeModal('authModal')" type="button">✕</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="tabRegBtn" class="btn btn-primary" style="flex:1;" type="button">สมัครใหม่รับเครดิตฟรี</button>
+        <button id="tabLoginBtn" class="btn btn-ghost" style="flex:1;" type="button">เข้าสู่ระบบ</button>
+      </div>
+      <form id="authForm" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="nameFieldWrap" class="field-group">
+          <label for="authName">ชื่อช่อง / ชื่อร้านค้า</label>
+          <input id="authName" class="input-text" type="text" placeholder="เช่น ร้านบิวตี้โกลว์">
+        </div>
+        <div class="field-group">
+          <label for="authEmail">อีเมล</label>
+          <input id="authEmail" class="input-text" type="email" required placeholder="you@example.com">
+        </div>
+        <div class="field-group">
+          <label for="authPassword">รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)</label>
+          <input id="authPassword" class="input-text" type="password" required minlength="6" placeholder="••••••••">
+        </div>
+        <button id="authSubmitBtn" class="btn btn-primary" type="submit" style="padding:12px;">
+          🎁 สมัครสมาชิก & รับเครดิตทดลองไลฟ์ฟรี
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Wallet Top-Up PromptPay Modal -->
+  <div id="walletModal" class="modal-backdrop">
+    <div class="modal-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>💎 เติมเครดิตไลฟ์สด (สแกน PromptPay เข้าทันที)</h3>
+        <button class="btn btn-ghost" onclick="closeModal('walletModal')" type="button">✕</button>
+      </div>
+      <p style="font-size:0.84rem;color:var(--text-muted);">
+        1 เครดิต = 1 บาท · เครดิตไม่มีวันหมดอายุ ใช้เท่าไหร่ตัดเท่านั้นรายนาที
+      </p>
+      <div id="packageGrid" class="pkg-grid"></div>
+
+      <div id="qrBox" style="display:none;text-align:center;background:#fff;color:#0f172a;padding:18px;border-radius:16px;">
+        <div style="font-weight:800;margin-bottom:8px;" id="qrTitleText">สแกน QR พร้อมเพย์ด้วยแอปธนาคารใดก็ได้</div>
+        <img id="qrImg" src="" alt="PromptPay QR" style="max-width:220px;width:100%;height:auto;margin:0 auto;display:block;border-radius:8px;">
+        <div id="qrStatusText" style="font-size:0.84rem;color:#0284c7;font-weight:700;margin-top:10px;">
+          ⏳ ระบบกำลังรอตรวจสอบยอดโอนอัตโนมัติ...
+        </div>
+      </div>
+
+      <div id="logoutWrap" style="display:none;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:12px;font-size:0.82rem;">
+        <span id="loggedEmailText" style="color:var(--text-muted);"></span>
+        <button id="btnLogout" class="btn btn-ghost" type="button" style="padding:6px 12px;font-size:0.8rem;">ออกจากระบบ</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastBar" class="toast-bar"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

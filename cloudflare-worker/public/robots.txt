@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin.html
+Disallow: /obs
+Disallow: /obs.html
+Disallow: /api/admin/
+
+Sitemap: https://live.unoaistudio.com/sitemap.xml
