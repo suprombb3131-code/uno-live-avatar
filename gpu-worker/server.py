@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict
 import ctypes
 import dataclasses
 import glob
@@ -113,6 +114,23 @@ COMPOSITOR = BroadcastCompositor(MODEL_ROOT)
 VOICE_SYNTH = UnoVoiceSynthesizer()
 LAST_ACTIVITY_TS: float = time.time()
 _FFMPEG_HAS_NVENC: bool | None = None
+STAGED_TWIN_VIDEOS: OrderedDict[str, bytes] = OrderedDict()
+STAGED_VIDEOS_BY_SHA: OrderedDict[str, bytes] = OrderedDict()
+
+
+def _cache_staged_video(session_id: str, raw_bytes: bytes, sha_key: str = "") -> None:
+    if not raw_bytes or len(raw_bytes) < 4096:
+        return
+    if session_id:
+        STAGED_TWIN_VIDEOS[session_id] = raw_bytes
+        STAGED_TWIN_VIDEOS.move_to_end(session_id)
+        while len(STAGED_TWIN_VIDEOS) > 6:
+            STAGED_TWIN_VIDEOS.popitem(last=False)
+    if sha_key:
+        STAGED_VIDEOS_BY_SHA[sha_key] = raw_bytes
+        STAGED_VIDEOS_BY_SHA.move_to_end(sha_key)
+        while len(STAGED_VIDEOS_BY_SHA) > 4:
+            STAGED_VIDEOS_BY_SHA.popitem(last=False)
 
 
 def check_ffmpeg_nvenc() -> bool:
@@ -495,6 +513,7 @@ class AutonomousLiveRoom:
         if payload.get("clearTwinVideo"):
             self.custom_twin_video_bytes = None
             self.force_replace_video_bg = False
+            STAGED_TWIN_VIDEOS.pop(self.session_id, None)
 
         if "characterId" in payload and payload["characterId"]:
             new_cid = str(payload["characterId"])
@@ -517,9 +536,17 @@ class AutonomousLiveRoom:
             self.force_replace_video_bg = bool(payload["forceReplaceVideoBg"])
 
         twin_vid = decode_data_url_bytes(payload.get("twinVideoDataUrl"))
+        if not twin_vid and not payload.get("clearTwinVideo"):
+            sha_hint = str(payload.get("twinVideoSha") or "").strip()
+            sid_hint = str(payload.get("sessionId") or self.session_id or "").strip()
+            if sha_hint and sha_hint in STAGED_VIDEOS_BY_SHA:
+                twin_vid = STAGED_VIDEOS_BY_SHA[sha_hint]
+            elif sid_hint and sid_hint in STAGED_TWIN_VIDEOS:
+                twin_vid = STAGED_TWIN_VIDEOS[sid_hint]
         if twin_vid and len(twin_vid) > 8_000:
-            self.custom_twin_video_bytes = twin_vid
-            self.custom_twin_rev += 1
+            if self.custom_twin_video_bytes is None or len(self.custom_twin_video_bytes) != len(twin_vid) or self.custom_twin_video_bytes[:256] != twin_vid[:256]:
+                self.custom_twin_video_bytes = twin_vid
+                self.custom_twin_rev += 1
             if "forceReplaceVideoBg" not in payload:
                 self.force_replace_video_bg = False
             if not payload.get("bgSceneId") or not self.force_replace_video_bg:
@@ -846,16 +873,20 @@ async def health_check(x_worker_secret: str | None = Header(default=None)) -> di
     engine_ready = HUB.ready and (MUSE_HUB.ready or not has_cuda or not PRELOAD_MUSETALK)
     return {
         "ok": engine_ready,
-        "engine": "uno-autonomous-twin-v6.1",
-        "pro_version": "uno-musetalk-th-pro-v6.1",
+        "engine": "uno-autonomous-twin-v6.3",
+        "pro_version": "uno-musetalk-th-ultra-hd-v6.3",
         "pro_features": [
             "thai_acoustic_lip_gate",
-            "superlip_512_hd_pore_teeth",
+            "gpen512_gan_teeth_lip_restorer",
+            "full_sdvae_fp16_sdpa",
+            "tight_bisenet_anatomical_paste_back",
             "full_face_prosody_coupling",
             "prebaked_vram_latent_cache",
             "sub_05s_cloned_clause_stream",
             "multi_room_8x_gpu_sharing",
         ],
+        "gpen_512_loaded": MUSE_HUB.gpen_512_ready,
+        "gpen_512_last_ms": MUSE_HUB.last_gpen_ms,
         "tier": POD_TIER,
         "local_mode": IS_LOCAL_HOME_PC,
         "gpu_name": gpu_name,
@@ -931,6 +962,44 @@ def get_or_create_room(session_id: str) -> AutonomousLiveRoom:
         room = AutonomousLiveRoom(session_id)
         ROOMS[session_id] = room
     return room
+
+
+@app.post("/session/{session_id}/twin_video_binary")
+async def upload_twin_video_binary(
+    session_id: str,
+    request: Request,
+    x_worker_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """
+    Zero-Base64 Direct Binary Video Upload Endpoint (supports 8–60s / up to 85 MB HD .MP4/.MOV/.WebM clips)
+    with SHA fingerprint deduplication so warm GPU pods reuse already-uploaded clips in 0ms!
+    """
+    global LAST_ACTIVITY_TS
+    verify_secret(x_worker_secret)
+    LAST_ACTIVITY_TS = time.time()
+    sha_key = (request.headers.get("x-video-sha") or "").strip()[:80]
+    check_only = (request.headers.get("x-check-only") or "").strip() == "1"
+
+    if check_only:
+        if sha_key and sha_key in STAGED_VIDEOS_BY_SHA:
+            cached = STAGED_VIDEOS_BY_SHA[sha_key]
+            _cache_staged_video(session_id, cached, sha_key)
+            if session_id in ROOMS:
+                r_ex = ROOMS[session_id]
+                r_ex.custom_twin_video_bytes = cached
+                r_ex.custom_twin_rev += 1
+            return {"ok": True, "cached": True, "bytes": len(cached)}
+        return {"ok": True, "cached": False, "bytes": 0}
+
+    raw_bytes = await request.body()
+    if not raw_bytes or len(raw_bytes) < 8_000:
+        raise HTTPException(status_code=400, detail="Video payload empty or too small")
+    _cache_staged_video(session_id, raw_bytes, sha_key)
+    if session_id in ROOMS:
+        r_ex = ROOMS[session_id]
+        r_ex.custom_twin_video_bytes = raw_bytes
+        r_ex.custom_twin_rev += 1
+    return {"ok": True, "cached": False, "bytes": len(raw_bytes), "sha": sha_key}
 
 
 @app.post("/session/{session_id}/config")
@@ -1196,6 +1265,8 @@ async def render_prelive_preview_mp4(
             "bgmTrackId": room.config.bgm_track_id,
             "bgmActive": has_bgm,
             "hasCustomVideo": room.custom_twin_video_bytes is not None,
+            "enrolledLoopFrames": (room.actor.loops.get("talk").length() if room.actor.loops.get("talk") else 0),
+            "enrolledLoopSec": round((room.actor.loops.get("talk").length() / 30.0), 2) if room.actor.loops.get("talk") else 0.0,
             "musetalkTuning": {
                 "bboxShift": room.config.musetalk_bbox_shift,
                 "feather": room.config.musetalk_feather,
@@ -1272,28 +1343,49 @@ async def debug_render_autonomous_qa(
         w, h = room.canvas_size()
         bg = room.get_studio_bg(w, h)
         sample_frames_b64: list[str] = []
+        before_gpen_b64: str = ""
+        after_gpen_clean_b64: str = ""
         audio_peaks: list[int] = []
         t0 = time.perf_counter()
         n_ticks = int(body.get("numFrames") or 64)
         capture_indices = {0, 8, 18, 28, 40, min(n_ticks - 1, 54)}
+        ab_frame_idx = 18
         for i in range(n_ticks):
+            want_ab = i == ab_frame_idx
+            if want_ab:
+                setattr(room.actor, "_last_pre_gpen_bgr", None)
+                setattr(room.actor, "_last_post_gpen_bgr", None)
             frm, pcm_b, room.rvm_rec, _ = room.actor.step_broadcast_tick(
                 studio_bg_bgr=bg,
                 rvm_rec=room.rvm_rec,
                 relight_fn=room.apply_fast_studio_relight,
+                capture_pre_gpen=want_ab,
             )
+            if want_ab:
+                pre_g = getattr(room.actor, "_last_pre_gpen_bgr", None)
+                post_g = getattr(room.actor, "_last_post_gpen_bgr", None)
+                if pre_g is not None:
+                    ok_b, enc_b = cv2.imencode(".jpg", pre_g, [int(cv2.IMWRITE_JPEG_QUALITY), 97])
+                    if ok_b:
+                        before_gpen_b64 = base64.b64encode(enc_b.tobytes()).decode("ascii")
+                if post_g is not None:
+                    ok_a, enc_a = cv2.imencode(".jpg", post_g, [int(cv2.IMWRITE_JPEG_QUALITY), 97])
+                    if ok_a:
+                        after_gpen_clean_b64 = base64.b64encode(enc_a.tobytes()).decode("ascii")
             arr_p = np.frombuffer(pcm_b, dtype=np.int16)
             audio_peaks.append(int(np.max(np.abs(arr_p))) if arr_p.size else 0)
             if i in capture_indices:
-                ok, enc = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+                ok, enc = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), 96])
                 if ok:
                     sample_frames_b64.append(base64.b64encode(enc.tobytes()).decode("ascii"))
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
             "ok": True,
-            "pro_version": "uno-musetalk-th-pro-v5.0",
+            "pro_version": "uno-musetalk-th-ultra-hd-v5.5",
             "musetalk_loaded": MUSE_HUB.ready,
             "musetalk_accel": MUSE_HUB.accel_backend,
+            "gpen_512_loaded": MUSE_HUB.gpen_512_ready,
+            "gpen_512_last_ms": MUSE_HUB.last_gpen_ms,
             "musetalk_pure_batch48_ms": pure_48_ms,
             "musetalk_pure_fps": pure_musetalk_fps,
             "musetalk_last_batch_ms": MUSE_HUB.last_batch_ms,
@@ -1307,6 +1399,8 @@ async def debug_render_autonomous_qa(
             "compositor_effective_fps": round((n_ticks * 1000.0) / max(1.0, elapsed_ms), 1),
             "non_silent_audio_ticks": sum(1 for p in audio_peaks if p > 100),
             "max_audio_peak": max(audio_peaks) if audio_peaks else 0,
+            "beforeGpenFrameB64": before_gpen_b64,
+            "afterGpenFrameB64": after_gpen_clean_b64,
             "sampleFramesB64": sample_frames_b64,
         }
     finally:
