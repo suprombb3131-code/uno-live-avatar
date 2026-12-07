@@ -8,6 +8,8 @@
 # Target GPUs: NVIDIA GeForce RTX 4090 (24GB) / NVIDIA L40S / NVIDIA L4 (24GB)
 # ==============================================================================
 FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
+LABEL org.opencontainers.image.source="https://github.com/suprombb3131-code/uno-live-avatar"
+LABEL org.opencontainers.image.description="U-NO Live Avatar Studio v3.0 Standard 3D GPU Engine"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

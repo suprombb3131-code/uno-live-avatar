@@ -22,7 +22,7 @@ jobs:
       - name: Maximize Runner Disk (~112GB Free)
         uses: jlumbroso/free-disk-space@main
         with:
-          tool-cache: true
+          preinstalled-runtimes: true
           android: true
           dotnet: true
           haskell: true
@@ -45,11 +45,11 @@ jobs:
 
       - name: Build & Push Standard 3D Image Direct to GHCR
         run: |
-          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          IMG="ghcr.io/${OWNER_LC}/uno-live-avatar-standard"
-          DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "${IMG}:v3.0" -t "${IMG}:latest" .
-          docker push "${IMG}:v3.0"
-          docker push "${IMG}:latest"
+          REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMG="ghcr.io/${REPO_LC}"
+          DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "${IMG}:standard-v3.0" -t "${IMG}:standard-latest" .
+          docker push "${IMG}:standard-v3.0"
+          docker push "${IMG}:standard-latest"
 
   build-vip-wan:
     name: Build VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
@@ -58,7 +58,7 @@ jobs:
       - name: Maximize Runner Disk (~112GB Free)
         uses: jlumbroso/free-disk-space@main
         with:
-          tool-cache: true
+          preinstalled-runtimes: true
           android: true
           dotnet: true
           haskell: true
@@ -81,8 +81,8 @@ jobs:
 
       - name: Build & Push VIP 14B Image Direct to GHCR
         run: |
-          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          IMG="ghcr.io/${OWNER_LC}/uno-live-avatar-vip"
-          DOCKER_BUILDKIT=1 docker build -f Dockerfile.vip -t "${IMG}:v3.0" -t "${IMG}:latest" .
-          docker push "${IMG}:v3.0"
-          docker push "${IMG}:latest"
+          REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMG="ghcr.io/${REPO_LC}"
+          DOCKER_BUILDKIT=1 docker build -f Dockerfile.vip -t "${IMG}:vip-v3.0" -t "${IMG}:vip-latest" .
+          docker push "${IMG}:vip-v3.0"
+          docker push "${IMG}:vip-latest"
