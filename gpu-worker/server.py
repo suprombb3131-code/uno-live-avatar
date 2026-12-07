@@ -60,9 +60,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 import numpy as np
 
-from autonomous_director import AutonomousDirector, UnoVoiceSynthesizer
+from autonomous_director import AutonomousDirector, UnoVoiceSynthesizer, decode_compressed_audio_to_pcm24k
 from hyperreal_engine import CharacterProfile, HyperRealModelHub
-from musetalk_twin_runner import BroadcastCompositor, MuseTalkHub, StudioTwinActor
+from musetalk_twin_runner import BroadcastCompositor, MuseTalkHub, StudioTwinActor, get_builtin_bgm_loop_24k
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("uno-autonomous-v4")
@@ -362,7 +362,13 @@ class AutonomousSessionConfig:
     musetalk_bbox_shift: int = 7
     musetalk_feather: int = 8
     musetalk_color_match: int = 75
+    room_acoustic_preset: str = "natural_bedroom"
+    room_acoustic_mix: int = 55
+    bgm_track_id: str = "none"
+    bgm_volume: int = 28
+    bgm_duck_level: int = 24
     uno_api_key: str = ""
+    gemini_api_key: str = ""
     prefer_uno_cloud_clone: bool = True
     rtmp_targets: list[str] = dataclasses.field(default_factory=list)
     rtmp_active: bool = False
@@ -583,7 +589,46 @@ class AutonomousLiveRoom:
             self.config.uno_api_key = payload["unoApiKey"].strip()
             self.director.uno_api_key = self.config.uno_api_key
         if "geminiApiKey" in payload and isinstance(payload["geminiApiKey"], str) and payload["geminiApiKey"].strip():
-            self.director.gemini_api_key = payload["geminiApiKey"].strip()
+            self.config.gemini_api_key = payload["geminiApiKey"].strip()
+            self.director.gemini_api_key = self.config.gemini_api_key
+        if "roomAcousticPreset" in payload and payload["roomAcousticPreset"]:
+            new_ac = str(payload["roomAcousticPreset"]).strip().lower()
+            if new_ac != self.config.room_acoustic_preset:
+                self.config.room_acoustic_preset = new_ac
+                self.director.room_acoustic_preset = new_ac
+        if "roomAcousticMix" in payload and payload["roomAcousticMix"] is not None:
+            new_mix = int(np.clip(int(payload["roomAcousticMix"]), 0, 100))
+            self.config.room_acoustic_mix = new_mix
+            self.director.room_acoustic_mix = new_mix
+
+        # DJ Auto-Ducking Background Music updates (built-in or uploaded MP3/WAV/M4A)
+        custom_bgm_pcm: np.ndarray | None = None
+        bgm_bytes = decode_data_url_bytes(payload.get("bgmAudioDataUrl"))
+        if bgm_bytes and len(bgm_bytes) > 1024:
+            loop_b = asyncio.get_running_loop()
+            custom_bgm_pcm = await loop_b.run_in_executor(None, decode_compressed_audio_to_pcm24k, bgm_bytes)
+        new_bgm_tid: str | None = None
+        if "bgmTrackId" in payload and payload["bgmTrackId"] is not None:
+            new_bgm_tid = str(payload["bgmTrackId"]).strip().lower() or "none"
+            self.config.bgm_track_id = new_bgm_tid
+        elif custom_bgm_pcm is not None and custom_bgm_pcm.size >= 2400:
+            new_bgm_tid = "custom"
+            self.config.bgm_track_id = "custom"
+        new_bgm_vol: int | None = None
+        if "bgmVolume" in payload and payload["bgmVolume"] is not None:
+            new_bgm_vol = int(np.clip(int(payload["bgmVolume"]), 0, 100))
+            self.config.bgm_volume = new_bgm_vol
+        new_bgm_duck: int | None = None
+        if "bgmDuckLevel" in payload and payload["bgmDuckLevel"] is not None:
+            new_bgm_duck = int(np.clip(int(payload["bgmDuckLevel"]), 5, 100))
+            self.config.bgm_duck_level = new_bgm_duck
+        if new_bgm_tid is not None or custom_bgm_pcm is not None or new_bgm_vol is not None or new_bgm_duck is not None:
+            self.actor.configure_bgm(
+                track_id=new_bgm_tid,
+                custom_pcm_24k=custom_bgm_pcm,
+                volume_pct=new_bgm_vol,
+                duck_pct=new_bgm_duck,
+            )
         if "preferUnoCloudClone" in payload and payload["preferUnoCloudClone"] is not None:
             self.config.prefer_uno_cloud_clone = bool(payload["preferUnoCloudClone"])
             self.director.prefer_uno_cloud_clone = self.config.prefer_uno_cloud_clone
@@ -801,15 +846,28 @@ async def health_check(x_worker_secret: str | None = Header(default=None)) -> di
     engine_ready = HUB.ready and (MUSE_HUB.ready or not has_cuda or not PRELOAD_MUSETALK)
     return {
         "ok": engine_ready,
-        "engine": "uno-autonomous-twin-v6.0",
+        "engine": "uno-autonomous-twin-v6.1",
+        "pro_version": "uno-musetalk-th-pro-v6.1",
+        "pro_features": [
+            "thai_acoustic_lip_gate",
+            "superlip_512_hd_pore_teeth",
+            "full_face_prosody_coupling",
+            "prebaked_vram_latent_cache",
+            "sub_05s_cloned_clause_stream",
+            "multi_room_8x_gpu_sharing",
+        ],
         "tier": POD_TIER,
         "local_mode": IS_LOCAL_HOME_PC,
         "gpu_name": gpu_name,
         "vram_gb": vram_gb,
         "active_sessions": len(ROOMS),
+        "max_shared_rooms": 8,
+        "shared_loops_cached": len(MUSE_HUB.shared_loop_cache),
         "idle_seconds": round(max(0.0, time.time() - LAST_ACTIVITY_TS), 1),
         "musetalk_loaded": MUSE_HUB.ready,
+        "musetalk_accel": MUSE_HUB.accel_backend,
         "musetalk_batch_ms": MUSE_HUB.last_batch_ms,
+        "musetalk_batch_fps": MUSE_HUB.last_batch_fps,
         "musetalk_note": MUSE_HUB.error,
         "rvm_loaded": HUB.rvm_sess is not None,
         "ort_diag": HUB.ort_diag,
@@ -839,6 +897,9 @@ async def preview_uno_voice(
     voice_id = str(body.get("voiceId") or "uno_live_praew_sweet")
     language = str(body.get("language") or "th")
     uno_api_key = str(body.get("unoApiKey") or "")
+    gemini_api_key = str(body.get("geminiApiKey") or "")
+    room_preset = str(body.get("roomAcousticPreset") or "natural_bedroom")
+    room_mix = int(body.get("roomAcousticMix") if body.get("roomAcousticMix") is not None else 55)
     text = str(
         body.get("text")
         or "สวัสดีครับทุกคน วันนี้มาเจอกันสดๆ ทดสอบเสียงพากย์ต้นฉบับจากคลัง U-NO ชัดแจ๋วเลยครับ"
@@ -848,7 +909,10 @@ async def preview_uno_voice(
         voice_id=voice_id,
         language=language,
         uno_api_key=uno_api_key,
+        gemini_api_key=gemini_api_key,
         prefer_uno_cloud_clone=bool(body.get("preferUnoCloudClone", True)),
+        room_acoustic_preset=room_preset,
+        room_acoustic_mix=room_mix,
     )
     wav_bytes = pcm24k_to_wav_bytes(pcm)
     return {
@@ -1008,14 +1072,20 @@ async def render_prelive_preview_mp4(
             prefer_cloud=True,
         )
 
-        # Determine exact frame count from the enqueued speech segment (+10 natural settling frames, max 450 = 15s)
+        # Determine exact frame count from the enqueued speech segment
+        # When DJ BGM is active, include 18 intro frames (0.6s full music) + speech (auto-ducked) + 27 outro frames (0.9s DJ swell up)!
         seg_frames = 180
         with room.actor._lock:
             if room.actor._speech_queue:
                 seg_frames = room.actor._speech_queue[0].total_frames()
             elif room.actor._current_seg is not None:
                 seg_frames = room.actor._current_seg.total_frames()
-        total_ticks = max(75, min(450, seg_frames + 10))
+        has_bgm = room.actor.has_active_bgm()
+        intro_ticks = 18 if has_bgm else 0
+        outro_ticks = 27 if has_bgm else 10
+        if intro_ticks > 0:
+            room.actor.set_intro_idle_ticks(intro_ticks)
+        total_ticks = max(75, min(510, intro_ticks + seg_frames + outro_ticks))
 
         w, h = room.canvas_size()
         w_even = w - (w % 2)
@@ -1121,6 +1191,10 @@ async def render_prelive_preview_mp4(
             "musetalkLoaded": MUSE_HUB.ready,
             "gpuName": gpu_name,
             "voiceEngineUsed": speak_info.get("voiceEngineUsed") or VOICE_SYNTH.last_engine_used,
+            "roomAcousticPreset": room.config.room_acoustic_preset,
+            "roomAcousticMix": room.config.room_acoustic_mix,
+            "bgmTrackId": room.config.bgm_track_id,
+            "bgmActive": has_bgm,
             "hasCustomVideo": room.custom_twin_video_bytes is not None,
             "musetalkTuning": {
                 "bboxShift": room.config.musetalk_bbox_shift,
@@ -1143,31 +1217,65 @@ async def debug_render_autonomous_qa(
     request: Request,
     x_worker_secret: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    """End-to-end synchronous QA verification for MuseTalk 1.5 FP16 + U-NO TTS + Thai PiP Product Card."""
+    """End-to-end QA benchmark for all 5 Pillars of U-NO MuseTalk-TH Pro v5.0 on real GPU."""
     verify_secret(x_worker_secret)
     body = await request.json()
     room = AutonomousLiveRoom("qa_autonomous")
+    room2 = AutonomousLiveRoom("qa_shared_room2")
     try:
         room.director.enabled = False
+        room2.director.enabled = False
         await room.update_config(body)
+
+        # Pillar 4B Benchmark: Measure Room #2 Shared GPU Latent Cache attach latency (`0 MB` extra VRAM!)
+        t_sh = time.perf_counter()
+        await room2.update_config({"characterId": room.config.character_id, "bgSceneId": room.config.bg_scene_id})
+        shared_room2_attach_ms = round((time.perf_counter() - t_sh) * 1000.0, 2)
+
+        # Pillar 4A Benchmark: Pure 48-frame GPU Pre-Baked Latent Cache + SDPA Channels-Last Throughput FPS!
+        pure_48_ms = 0.0
+        pure_musetalk_fps = 0.0
+        talk_loop = room.actor.loops.get("talk") or room.actor.loops.get("idle")
+        if MUSE_HUB.ready and talk_loop is not None and talk_loop.latent_stack_gpu is not None and torch is not None:
+            idx48 = torch.tensor([i % talk_loop.length() for i in range(48)], device="cuda:0", dtype=torch.long)
+            lat48 = talk_loop.latent_stack_gpu.index_select(0, idx48)
+            aud48 = (
+                MUSE_HUB.silent_whisper_token.repeat(48, 1, 1)
+                if MUSE_HUB.silent_whisper_token is not None
+                else torch.zeros((48, 50, 384), device="cuda:0", dtype=torch.float16)
+            )
+            # 1 warmup + 3 timed passes
+            _ = MUSE_HUB.synthesize_mouth_batch(lat48, aud48)
+            torch.cuda.synchronize()
+            t_p0 = time.perf_counter()
+            for _ in range(3):
+                _ = MUSE_HUB.synthesize_mouth_batch(lat48, aud48)
+            torch.cuda.synchronize()
+            pure_48_ms = round(((time.perf_counter() - t_p0) * 1000.0) / 3.0, 2)
+            pure_musetalk_fps = round((48.0 * 1000.0) / max(0.1, pure_48_ms), 1)
+
+        # Pillar 5 Benchmark: `<0.5s` Real-Time Two-Stage Cloned Voice -> Lip First-Clause Latency!
         q_user = str(body.get("viewerUser") or "น้องเมย์")
-        q_text = str(body.get("viewerQuestion") or "ผิวแพ้ง่ายใช้เซรั่มไฮยาได้ไหมคะ ราคาเท่าไหร่?")
+        q_text = str(body.get("viewerQuestion") or "ผิวแพ้ง่ายใช้เซรั่มไฮยาได้ไหมคะ ราคาเท่าไหร่ครับ?")
         item = room.director.radar.push_comment(q_user, q_text, source="qa_test", force_priority=1)
         assert item is not None
-        reply_txt, prod_id = room.director.craft_chat_answer(item)
-        speak_info = await room.director.speak_now(
-            reply_txt,
-            product_id=prod_id,
-            chat_banner={"user": q_user, "question": q_text},
-            priority_front=True,
-        )
+
+        t_q0 = time.perf_counter()
+        speak_info = await room.director.answer_chat_streaming_sub05s(item)
+        first_clause_ms = round((time.perf_counter() - t_q0) * 1000.0, 1)
+
+        # Allow parallel Stage B body clauses & micro-packet tail thread to finish queueing before tight offline tick loop
+        if room.director._stream_bg_tasks:
+            await asyncio.wait(list(room.director._stream_bg_tasks), timeout=6.0)
+        await asyncio.sleep(0.15)
 
         w, h = room.canvas_size()
         bg = room.get_studio_bg(w, h)
         sample_frames_b64: list[str] = []
         audio_peaks: list[int] = []
         t0 = time.perf_counter()
-        n_ticks = int(body.get("numFrames") or 48)
+        n_ticks = int(body.get("numFrames") or 64)
+        capture_indices = {0, 8, 18, 28, 40, min(n_ticks - 1, 54)}
         for i in range(n_ticks):
             frm, pcm_b, room.rvm_rec, _ = room.actor.step_broadcast_tick(
                 studio_bg_bgr=bg,
@@ -1176,25 +1284,33 @@ async def debug_render_autonomous_qa(
             )
             arr_p = np.frombuffer(pcm_b, dtype=np.int16)
             audio_peaks.append(int(np.max(np.abs(arr_p))) if arr_p.size else 0)
-            if i in (0, 6, 14, 24, 34, n_ticks - 1):
-                ok, enc = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+            if i in capture_indices:
+                ok, enc = cv2.imencode(".jpg", frm, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
                 if ok:
                     sample_frames_b64.append(base64.b64encode(enc.tobytes()).decode("ascii"))
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
             "ok": True,
+            "pro_version": "uno-musetalk-th-pro-v5.0",
             "musetalk_loaded": MUSE_HUB.ready,
-            "musetalk_batch_ms": MUSE_HUB.last_batch_ms,
+            "musetalk_accel": MUSE_HUB.accel_backend,
+            "musetalk_pure_batch48_ms": pure_48_ms,
+            "musetalk_pure_fps": pure_musetalk_fps,
+            "musetalk_last_batch_ms": MUSE_HUB.last_batch_ms,
+            "first_clause_latency_ms": first_clause_ms,
+            "shared_room2_attach_ms": shared_room2_attach_ms,
+            "shared_loops_cached": len(MUSE_HUB.shared_loop_cache),
+            "voice_engine_used": speak_info.get("voiceEngineUsed"),
             "spoken_reply": speak_info.get("text"),
-            "safe_filtered": speak_info.get("filtered"),
             "ticks_rendered": n_ticks,
-            "render_loop_ms": elapsed_ms,
-            "effective_fps": round((n_ticks * 1000.0) / max(1.0, elapsed_ms), 1),
+            "compositor_loop_ms": elapsed_ms,
+            "compositor_effective_fps": round((n_ticks * 1000.0) / max(1.0, elapsed_ms), 1),
             "non_silent_audio_ticks": sum(1 for p in audio_peaks if p > 100),
             "max_audio_peak": max(audio_peaks) if audio_peaks else 0,
             "sampleFramesB64": sample_frames_b64,
         }
     finally:
+        await room2.close()
         await room.close()
 
 
