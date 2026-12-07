@@ -8,6 +8,7 @@ import { GPU_SUPERVISOR_B64 } from './gpu-bundle.mjs';
 
 const RUNPOD_GRAPHQL_URL = 'https://api.runpod.io/graphql';
 const WORKER_DIRECT_ORIGIN = 'https://uno-live-avatar-studio.arunsuprom4.workers.dev';
+const REQUIRED_ENGINE_VERSION = 'uno-autonomous-twin-v6.0';
 
 export const GPU_COST_ESTIMATES_THB_PER_MIN = {
   'NVIDIA L4': 0.42,
@@ -139,7 +140,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
     const health = await checkGpuWorkerHealth(warmUrl, sharedSecret);
     const activeCount = Number(health.active_sessions || 0);
     const tierCompatible = targetTier === 'vip' ? Boolean(health.wan_vip_loaded || health.tier === 'vip') : true;
-    if (health.ok && tierCompatible && activeCount < maxSessions) {
+    if (health.ok && health.engine === REQUIRED_ENGINE_VERSION && tierCompatible && activeCount < maxSessions) {
       return {
         ok: true,
         mode: 'warm_pod',
@@ -163,7 +164,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
       const tierSql =
         targetTier === 'vip'
           ? `AND engine_mode = 'wan_vip'`
-          : `AND engine_mode IN ('faceswap', 'personalive', 'liveportrait')`;
+          : `AND engine_mode IN ('autonomous_twin', 'faceswap', 'personalive', 'liveportrait')`;
       const candRows = await db
         .prepare(
           `SELECT pod_id, pod_endpoint,
@@ -185,6 +186,29 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
         if (activeCnt >= maxSessions || !row.pod_endpoint) continue;
 
         const health = await checkGpuWorkerHealth(row.pod_endpoint, sharedSecret);
+        if (!health.ok && activeCnt === 0 && Number(row.is_booting) === 0 && apiKey && row.pod_id) {
+          await runpodGraphql(
+            apiKey,
+            `mutation TerminateDeadGracePod($podId: String!) { podTerminate(input: { podId: $podId }) }`,
+            { podId: row.pod_id }
+          ).catch(() => null);
+          await db
+            .prepare(`UPDATE live_sessions SET ended_at = 1 WHERE pod_id = ? AND status = 'ended'`)
+            .bind(row.pod_id)
+            .run()
+            .catch(() => null);
+          continue;
+        }
+        if (health.ok && health.engine !== REQUIRED_ENGINE_VERSION) {
+          if (activeCnt === 0 && apiKey && row.pod_id) {
+            await runpodGraphql(
+              apiKey,
+              `mutation TerminateStalePod($podId: String!) { podTerminate(input: { podId: $podId }) }`,
+              { podId: row.pod_id }
+            ).catch(() => null);
+          }
+          continue;
+        }
         if (health.ok && Number(health.active_sessions || 0) < maxSessions) {
           const tierOk = targetTier === 'vip' ? Boolean(health.wan_vip_loaded || health.tier === 'vip') : true;
           if (tierOk) {
@@ -291,15 +315,16 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
   const volumeInGb = networkVolumeId ? 0 : (isPrebakedImage ? 0 : Number(settings.volumeInGb || 0));
   const containerDiskInGb =
     targetTier === 'vip'
-      ? (isPrebakedImage ? 80 : 90)
-      : (isPrebakedImage ? 35 : Math.max(50, Number(settings.containerDiskInGb || 50)));
+      ? (isPrebakedImage ? 80 : 100)
+      : (isPrebakedImage ? 35 : Math.max(45, Number(settings.containerDiskInGb || 50)));
 
   const podFetchOrigin = settings.workerDirectOrigin || WORKER_DIRECT_ORIGIN || callbackOrigin;
-  const bootstrapCmd = isPrebakedImage
-    ? (settings.customDockerArgs || '')
-    : (settings.customDockerArgs ||
-      `bash -c 'printenv UNO_BOOT | base64 -d | gunzip > /tmp/supervisor.py && python3 /tmp/supervisor.py'`);
+  const bootstrapCmd =
+    settings.customDockerArgs ||
+    `bash -c 'printenv UNO_BOOT | base64 -d | gunzip > /tmp/supervisor.py && python3 /tmp/supervisor.py'`;
 
+  const defaultUnoKey = (settings.unoDefaultApiKey || env?.UNO_DEFAULT_API_KEY || '').trim();
+  const defaultGeminiKey = (settings.geminiApiKey || env?.GEMINI_API_KEY || '').trim();
   const envVars = [
     { key: 'UNO_LIVE_ORIGIN', value: podFetchOrigin },
     { key: 'UNO_SESSION_ID', value: session.id },
@@ -307,9 +332,14 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
     { key: 'UNO_PORT', value: String(port) },
     { key: 'UNO_TIER', value: targetTier },
     { key: 'UNO_PRELOAD_PERSONALIVE', value: '1' },
+    { key: 'UNO_PRELOAD_MUSETALK', value: '1' },
+    { key: 'UNO_BOOT', value: GPU_SUPERVISOR_B64 },
   ];
-  if (!isPrebakedImage) {
-    envVars.push({ key: 'UNO_BOOT', value: GPU_SUPERVISOR_B64 });
+  if (defaultUnoKey) {
+    envVars.push({ key: 'UNO_API_KEY', value: defaultUnoKey });
+  }
+  if (defaultGeminiKey) {
+    envVars.push({ key: 'GEMINI_API_KEY', value: defaultGeminiKey });
   }
 
   const candidates =
@@ -326,14 +356,22 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
           { gpuTypeId: 'NVIDIA A100 80GB PCIe', cloudType: 'SECURE' },
         ]
       : [
-          // RTX 4090 24GB delivers ~2.2x faster PersonaLive 3D UNet FP16 inference than L4!
+          // RTX 4090 24GB first, followed by high-availability 16-48GB Ada/Ampere GPUs worldwide (MuseTalk 1.5 FP16 uses ~4.2GB VRAM)
           { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'SECURE' },
           { gpuTypeId: 'NVIDIA GeForce RTX 4090', cloudType: 'COMMUNITY' },
-          { gpuTypeId: 'NVIDIA L40S', cloudType: 'SECURE' },
           { gpuTypeId: 'NVIDIA L4', cloudType: 'SECURE' },
           { gpuTypeId: 'NVIDIA L4', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA RTX 4000 Ada Generation', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX 4000 Ada Generation', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA GeForce RTX 3090', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA GeForce RTX 3090', cloudType: 'SECURE' },
           { gpuTypeId: 'NVIDIA RTX A5000', cloudType: 'SECURE' },
           { gpuTypeId: 'NVIDIA RTX A5000', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA A40', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX A4500', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX A4500', cloudType: 'COMMUNITY' },
+          { gpuTypeId: 'NVIDIA L40S', cloudType: 'SECURE' },
+          { gpuTypeId: 'NVIDIA RTX A4000', cloudType: 'COMMUNITY' },
         ];
 
   let lastErr = '';
@@ -349,7 +387,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
       volumeInGb,
       containerDiskInGb,
       minVcpuCount: targetTier === 'vip' ? 8 : 4,
-      minMemoryInGb: targetTier === 'vip' ? 48 : 20,
+      minMemoryInGb: targetTier === 'vip' ? 48 : 16,
       gpuTypeId: cand.gpuTypeId,
       name: `uno-live-${targetTier}-${session.id.slice(0, 6)}`,
       imageName,
@@ -481,6 +519,25 @@ export async function pushGpuSessionUpdate(podEndpoint, workerSecret, sessionId,
     });
     const data = await resp.json().catch(() => ({}));
     return { ok: resp.ok, status: resp.status, data };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+export async function renderGpuPreviewMp4(podEndpoint, workerSecret, payload) {
+  if (!podEndpoint) return { ok: false, error: 'missing_pod_endpoint' };
+  const url = `${podEndpoint.replace(/\/+$/, '')}/preview/render_mp4`;
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(workerSecret ? { 'X-Worker-Secret': workerSecret } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok && Boolean(data?.ok), status: resp.status, data };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
