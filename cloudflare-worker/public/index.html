@@ -202,9 +202,9 @@
         <!-- HERO VIDEO UPLOAD DROPZONE (Front and Center, Zero Camera Needed!) -->
         <label id="twinDropzone" class="hero-video-dropzone" for="twinVideoInput">
           <div style="font-size:2.1rem;line-height:1;">📹✨</div>
-          <strong style="font-size:1.02rem;color:#fff;">ช่องอัปโหลดคลิปวิดีโอต้นแบบร่างแยก AI (8–25 วินาที)</strong>
-          <p style="font-size:0.8rem;color:#cbd5e1;max-width:520px;">
-            ลากไฟล์วิดีโอ <code>.MP4</code>, <code>.MOV</code> หรือ <code>.WebM</code> มาวางตรงนี้ได้เลย ระบบจะ <strong>ล็อกฉากห้องและโต๊ะสินค้าจริงในคลิปให้อัตโนมัติ (ไม่ตัดโต๊ะทิ้ง · ไม่หั่นกรอถอยหลัง)</strong> และวาดปากพูดตามเสียง U-NO ด้วย MuseTalk 1.5 FP16 บน Cloud GPU!
+          <strong style="font-size:1.02rem;color:#fff;">ช่องอัปโหลดคลิปวิดีโอต้นแบบร่างแยก AI (8–60 วินาที · สูงสุด 80 MB)</strong>
+          <p style="font-size:0.8rem;color:#cbd5e1;max-width:540px;">
+            ลากไฟล์วิดีโอ <code>.MP4</code>, <code>.MOV</code> หรือ <code>.WebM</code> (แนะนำช่วงทองคำ <strong>30–60 วินาที</strong> เพื่อความสมจริงไร้ลูปซ้ำ) มาวางตรงนี้ได้เลย ระบบจะ <strong>ล็อกฉากห้องและโต๊ะสินค้าจริงในคลิปให้อัตโนมัติ (ไม่ตัดโต๊ะทิ้ง · ไม่หั่นกรอถอยหลัง)</strong> และวาดปากพูดตามเสียง AI ด้วย MuseTalk 1.5 FP16 บน Cloud GPU!
           </p>
           <span class="drop-badge">📂 คลิกเลือกไฟล์คลิปวิดีโอ (.MP4 / .MOV / .WebM)</span>
           <input id="twinVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none;">
@@ -677,6 +677,6 @@
   </div>
 
   <div id="toastBar" class="toast-bar"></div>
-  <script type="module" src="/app.js?v=6.1"></script>
+  <script type="module" src="/app.js?v=6.2"></script>
 </body>
 </html>
