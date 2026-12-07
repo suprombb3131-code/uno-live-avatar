@@ -1,50 +1,28 @@
-name: Build Standalone GPU Images (Standard 3D & VIP Full-Body)
+name: Build Pre-Baked MuseTalk 1.5 FP16 GPU Image (v6.0)
 
 on:
   push:
     branches: [main]
     paths:
       - 'Dockerfile'
-      - 'Dockerfile.vip'
       - 'gpu-worker/**'
+      - 'cloudflare-worker/public/presets/**'
       - '.github/workflows/build-gpu-engine.yml'
   workflow_dispatch:
     inputs:
       target:
-        description: 'Which image(s) to build: all, standard, or vip'
+        description: 'Which image to build: musetalk (default) or vip'
         required: false
-        default: 'all'
+        default: 'musetalk'
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      standard: ${{ steps.check.outputs.standard }}
-      vip: ${{ steps.check.outputs.vip }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - id: check
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TGT="${{ github.event.inputs.target || 'all' }}"
-            [ "$TGT" = "all" ] || [ "$TGT" = "standard" ] && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
-            [ "$TGT" = "all" ] || [ "$TGT" = "vip" ] && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
-          else
-            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "Dockerfile Dockerfile.vip")
-            echo "$CHANGED" | grep -qE "^Dockerfile$" && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
-            echo "$CHANGED" | grep -qE "^(Dockerfile\.vip$|gpu-worker/editalive_wan_runner\.py$)" && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
-          fi
-
-  build-standard-3d:
-    needs: changes
-    if: needs.changes.outputs.standard == 'true'
-    name: Build Standard 3D Image (PersonaLive + HyperSwap Pro)
+  build-musetalk-v6:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.target != 'vip'
+    name: Build Pre-Baked MuseTalk 1.5 FP16 Image (10-15s Boot)
     runs-on: ubuntu-latest
     steps:
       - name: Maximize Runner Disk (~112GB Free)
@@ -68,53 +46,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push Standard 3D Image Direct to GHCR
+      - name: Build & Push Pre-Baked MuseTalk 1.5 v6.0 Image Direct to GHCR
         run: |
           REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           IMG="ghcr.io/${REPO_LC}"
-          DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "${IMG}:standard-v3.0" -t "${IMG}:standard-latest" .
-          docker push "${IMG}:standard-v3.0"
-          docker push "${IMG}:standard-latest"
-
-  build-vip-wan:
-    needs: changes
-    if: needs.changes.outputs.vip == 'true'
-    name: Build VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Maximize Runner Disk (~112GB Free)
-        uses: jlumbroso/free-disk-space@main
-        with:
-          preinstalled-runtimes: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
-
-      - name: Configure Docker Sequential Layer Upload (Saves 30GB Temp Disk)
-        run: |
-          sudo jq '. + {"max-concurrent-uploads": 1}' /etc/docker/daemon.json 2>/dev/null > /tmp/daemon.json || echo '{"max-concurrent-uploads": 1}' > /tmp/daemon.json
-          sudo mv /tmp/daemon.json /etc/docker/daemon.json
-          sudo systemctl restart docker
-          df -h
-
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build & Push 4-Layer VIP 14B Image Direct to GHCR
-        run: |
-          REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          IMG="ghcr.io/${REPO_LC}"
-          DOCKER_BUILDKIT=1 docker build -f Dockerfile.vip -t "${IMG}:vip-v3.0" -t "${IMG}:vip-latest" .
-          df -h
-          docker push "${IMG}:vip-v3.0"
-          docker push "${IMG}:vip-latest"
+          DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "${IMG}:musetalk-v6.0" -t "${IMG}:musetalk-latest" .
+          docker push "${IMG}:musetalk-v6.0"
+          docker push "${IMG}:musetalk-latest"
