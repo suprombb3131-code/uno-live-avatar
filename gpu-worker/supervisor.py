@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import glob
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -120,107 +121,162 @@ def main() -> None:
     os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
 
     httpd = start_health_server()
-    log_line(f"U-NO Autonomous v4.0 ({TIER}) bootstrap listening on 0.0.0.0:{PORT}")
+    log_line(f"U-NO Autonomous v6.0 ({TIER}) bootstrap listening on 0.0.0.0:{PORT}")
 
     try:
-        if not shutil.which("ffmpeg") or not shutil.which("curl"):
-            STATUS["stage"] = "installing_system_tools"
-            deb_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-            run_cmd(["apt-get", "update", "-qq"], env=deb_env)
-            run_cmd(
-                [
-                    "apt-get",
-                    "install",
-                    "-y",
-                    "--no-install-recommends",
-                    "ffmpeg",
-                    "curl",
-                    "ca-certificates",
-                    "libgl1",
-                    "libglib2.0-0",
-                    "libgomp1",
-                ],
-                env=deb_env,
+        prebaked_ready = False
+        try:
+            import diffusers  # noqa: F401
+            import edge_tts  # noqa: F401
+            import fastapi  # noqa: F401
+            import onnxruntime  # noqa: F401
+            import uvicorn  # noqa: F401
+
+            prebaked_ready = (
+                bool(shutil.which("ffmpeg"))
+                and (MODEL_DIR / "musetalkV15" / "unet.pth").exists()
+                and (MODEL_DIR / "sd-vae-ft-mse").exists()
+                and (MODEL_DIR / "whisper-tiny").exists()
             )
+        except Exception as pre_exc:
+            log_line(f"Pre-baked check note: {pre_exc}")
+            prebaked_ready = False
 
-        pip_cache = WORK_DIR / "pipcache"
-        pip_cache.mkdir(parents=True, exist_ok=True)
-        pip_env = dict(os.environ, TMPDIR=str(TMP_DIR), PIP_CACHE_DIR=str(pip_cache))
+        if prebaked_ready:
+            STATUS["stage"] = "prebaked_hotsync_v6"
+            log_line("Pre-baked MuseTalk 1.5 FP16 image detected! Skipping apt, pip, and model downloads (~0.5s fast path).")
 
-        # Lock existing CUDA-matched torch & torchvision so pip NEVER overwrites them!
-        constraints_file = TMP_DIR / "torch_constraints.txt"
-        pin_lines: list[str] = []
-        try:
-            import torch as _t
+            def _safe_hotsync(item: tuple[str, str]) -> None:
+                ep, fname = item
+                dest = WORK_DIR / fname
+                tmp = dest.with_suffix(dest.suffix + ".part")
+                try:
+                    res = subprocess.run(
+                        ["curl", "-fsSL", "-L", "--max-time", "5", "-A", UA, f"{ORIGIN}{ep}", "-o", str(tmp)],
+                        capture_output=True,
+                    )
+                    if res.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+                        head = tmp.read_text("utf-8", errors="ignore")[:400]
+                        if "import " in head or "from " in head or "#!/" in head or '"""' in head:
+                            tmp.replace(dest)
+                            return
+                except Exception as sync_exc:
+                    log_line(f"Hot-sync {fname} note (using pre-baked copy): {sync_exc}")
+                try:
+                    tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
-            pin_lines.append(f"torch=={_t.__version__.split('+')[0]}")
-        except Exception:
-            pass
-        try:
-            import torchvision as _tv
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(
+                    pool.map(
+                        _safe_hotsync,
+                        [
+                            ("/api/gpu-hyperreal-engine.py", "hyperreal_engine.py"),
+                            ("/api/gpu-musetalk-runner.py", "musetalk_twin_runner.py"),
+                            ("/api/gpu-autonomous-director.py", "autonomous_director.py"),
+                            ("/api/gpu-worker-bundle.py", "server.py"),
+                        ],
+                    )
+                )
+        else:
+            if not shutil.which("ffmpeg") or not shutil.which("curl"):
+                STATUS["stage"] = "installing_system_tools"
+                deb_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+                run_cmd(["apt-get", "update", "-qq"], env=deb_env)
+                run_cmd(
+                    [
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--no-install-recommends",
+                        "ffmpeg",
+                        "curl",
+                        "ca-certificates",
+                        "libgl1",
+                        "libglib2.0-0",
+                        "libgomp1",
+                    ],
+                    env=deb_env,
+                )
 
-            pin_lines.append(f"torchvision=={_tv.__version__.split('+')[0]}")
-        except Exception:
-            pass
-        constraint_args: list[str] = []
-        if pin_lines:
-            constraints_file.write_text("\n".join(pin_lines) + "\n", encoding="utf-8")
-            constraint_args = ["-c", str(constraints_file)]
+            pip_cache = WORK_DIR / "pipcache"
+            pip_cache.mkdir(parents=True, exist_ok=True)
+            pip_env = dict(os.environ, TMPDIR=str(TMP_DIR), PIP_CACHE_DIR=str(pip_cache))
 
-        STATUS["stage"] = "installing_autonomous_musetalk_wheels"
-        pkgs = [
-            "numpy>=1.26.4,<2.0.0",
-            "opencv-python-headless>=4.10.0.84",
-            "scipy>=1.13.0",
-            "Pillow>=10.3.0",
-            "fastapi>=0.115.0",
-            "uvicorn[standard]>=0.32.0",
-            "websockets>=13.1",
-            "onnxruntime-gpu==1.24.4",
-            "diffusers==0.30.3",
-            "transformers==4.44.2",
-            "accelerate==0.34.2",
-            "safetensors>=0.4.5",
-            "huggingface_hub>=0.25.2,<1.0.0",
-            "hf_transfer",
-            "av",
-            "edge-tts>=7.0.0",
-            "TikTokLive",
-        ]
-        # Install core wheels first (guaranteeing TikTokLive optional dep never blocks boot if PyPI changes)
-        core_pkgs = [p for p in pkgs if p != "TikTokLive"]
-        run_cmd(
-            [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *constraint_args, *core_pkgs],
-            env=pip_env,
-        )
-        try:
+            # Lock existing CUDA-matched torch & torchvision so pip NEVER overwrites them!
+            constraints_file = TMP_DIR / "torch_constraints.txt"
+            pin_lines: list[str] = []
+            try:
+                import torch as _t
+
+                pin_lines.append(f"torch=={_t.__version__.split('+')[0]}")
+            except Exception:
+                pass
+            try:
+                import torchvision as _tv
+
+                pin_lines.append(f"torchvision=={_tv.__version__.split('+')[0]}")
+            except Exception:
+                pass
+            constraint_args: list[str] = []
+            if pin_lines:
+                constraints_file.write_text("\n".join(pin_lines) + "\n", encoding="utf-8")
+                constraint_args = ["-c", str(constraints_file)]
+
+            STATUS["stage"] = "installing_autonomous_musetalk_wheels"
+            pkgs = [
+                "numpy>=1.26.4,<2.0.0",
+                "opencv-python-headless>=4.10.0.84",
+                "scipy>=1.13.0",
+                "Pillow>=10.3.0",
+                "fastapi>=0.115.0",
+                "uvicorn[standard]>=0.32.0",
+                "websockets>=13.1",
+                "onnxruntime-gpu==1.24.4",
+                "diffusers==0.30.3",
+                "transformers==4.44.2",
+                "accelerate==0.34.2",
+                "safetensors>=0.4.5",
+                "huggingface_hub>=0.25.2,<1.0.0",
+                "hf_transfer",
+                "av",
+                "edge-tts>=7.0.0",
+                "TikTokLive",
+            ]
+            core_pkgs = [p for p in pkgs if p != "TikTokLive"]
             run_cmd(
-                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *constraint_args, "TikTokLive"],
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *constraint_args, *core_pkgs],
                 env=pip_env,
             )
-        except Exception as exc:
-            log_line(f"Optional TikTokLive install note: {exc}")
+            try:
+                run_cmd(
+                    [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--prefer-binary", *constraint_args, "TikTokLive"],
+                    env=pip_env,
+                )
+            except Exception as exc:
+                log_line(f"Optional TikTokLive install note: {exc}")
 
-        STATUS["stage"] = "fetching_autonomous_v4_engine"
-        curl_download(f"{ORIGIN}/api/gpu-download-models.py", WORK_DIR / "download_models.py", force=True)
-        curl_download(f"{ORIGIN}/api/gpu-hyperreal-engine.py", WORK_DIR / "hyperreal_engine.py", force=True)
-        curl_download(f"{ORIGIN}/api/gpu-musetalk-runner.py", WORK_DIR / "musetalk_twin_runner.py", force=True)
-        curl_download(f"{ORIGIN}/api/gpu-autonomous-director.py", WORK_DIR / "autonomous_director.py", force=True)
-        curl_download(f"{ORIGIN}/api/gpu-worker-bundle.py", WORK_DIR / "server.py", force=True)
+            STATUS["stage"] = "fetching_autonomous_v6_engine"
+            curl_download(f"{ORIGIN}/api/gpu-download-models.py", WORK_DIR / "download_models.py", force=True)
+            curl_download(f"{ORIGIN}/api/gpu-hyperreal-engine.py", WORK_DIR / "hyperreal_engine.py", force=True)
+            curl_download(f"{ORIGIN}/api/gpu-musetalk-runner.py", WORK_DIR / "musetalk_twin_runner.py", force=True)
+            curl_download(f"{ORIGIN}/api/gpu-autonomous-director.py", WORK_DIR / "autonomous_director.py", force=True)
+            curl_download(f"{ORIGIN}/api/gpu-worker-bundle.py", WORK_DIR / "server.py", force=True)
 
-        STATUS["stage"] = "verifying_base_onnx_models"
-        run_cmd([sys.executable, str(WORK_DIR / "download_models.py"), str(MODEL_DIR)])
+            STATUS["stage"] = "verifying_base_onnx_models"
+            run_cmd([sys.executable, str(WORK_DIR / "download_models.py"), str(MODEL_DIR)])
 
-        STATUS["stage"] = "downloading_musetalk_v15_fp16_weights"
-        run_cmd(
-            [
-                sys.executable,
-                "-c",
-                f"import sys; sys.path.insert(0, {str(WORK_DIR)!r}); from pathlib import Path; "
-                f"from musetalk_twin_runner import ensure_musetalk_assets; ensure_musetalk_assets(Path({str(MODEL_DIR)!r}))",
-            ],
-            env=pip_env,
-        )
+            STATUS["stage"] = "downloading_musetalk_v15_fp16_weights"
+            run_cmd(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {str(WORK_DIR)!r}); from pathlib import Path; "
+                    f"from musetalk_twin_runner import ensure_musetalk_assets; ensure_musetalk_assets(Path({str(MODEL_DIR)!r}))",
+                ],
+                env=pip_env,
+            )
 
         STATUS["stage"] = "syncing_presets_and_scenes"
         for pid in (
