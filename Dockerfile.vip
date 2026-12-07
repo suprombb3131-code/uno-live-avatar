@@ -1,8 +1,9 @@
 # ==============================================================================
 # U-NO Live Avatar Studio v3.0 — VIP Full-Body Room Standalone Image (48-80GB)
-# Split into 4 balanced model layers (~10-18GB each) for:
-#   1. Zero disk overflow during GitHub Actions GHCR compression
-#   2. 3x faster parallel multi-layer pull/extract on RunPod L40S / H100 hosts
+# Pre-bakes 100% of OS + Locked CUDA PyTorch Stack + All 11 HyperReal ONNX Models
+# + EditaLive Engine + LoRAs + Flash-VAED + ViTPose-H 133-Joint + YOLOv10m
+# + CLIP + Wan VAE + UMT5-XXL 10.6GB Text Encoder + Presets & DSLR Scenes (~39GB).
+# Zero apt-get, zero pip install, zero git clone on RunPod forever!
 # ==============================================================================
 FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
 LABEL org.opencontainers.image.source="https://github.com/suprombb3131-code/uno-live-avatar"
@@ -63,11 +64,11 @@ COPY gpu-worker/server.py /opt/uno-live/server.py
 # Layer A (~11 GB): Base ONNX + EditaLive Repo + LoRAs + Flash-VAED + ViTPose-H + CLIP + VAE + Tokenizer
 RUN python3 /opt/uno-live/download_models.py /opt/uno-live/models && \
     git clone --depth 1 https://github.com/GVCLab/EditaLive.git /opt/uno-live/models/EditaLive && \
-    python3 -c "from huggingface_hub import snapshot_download, hf_hub_download; \
+    python3 -c "from huggingface_hub import snapshot_download, hf_hub_download; import os, shutil; \
 w = '/opt/uno-live/models/EditaLive/weights'; \
 snapshot_download('Wan-AI/Wan2.2-Animate-14B', local_dir=f'{w}/Wan-Animate', ignore_patterns=['relighting_lora/*', 'relighting_lora.ckpt', 'process_checkpoint/sam2/*', 'xlm-roberta-large/*', 'models_t5_umt5-xxl-enc-bf16.pth', 'diffusion_pytorch_model-*.safetensors'], token=False); \
 [hf_hub_download('huaichang/EditaLive', filename=f'weights/{f}', local_dir=f'{w}/EditaLive_tmp', token=False) for f in ('editalive_edit.safetensors', 'editalive_streaming.safetensors', 'lightx2v.safetensors')]; \
-import os, shutil; os.makedirs(f'{w}/EditaLive', exist_ok=True); \
+os.makedirs(f'{w}/EditaLive', exist_ok=True); \
 [shutil.move(f'{w}/EditaLive_tmp/weights/{f}', f'{w}/EditaLive/{f}') for f in ('editalive_edit.safetensors', 'editalive_streaming.safetensors', 'lightx2v.safetensors')]; \
 shutil.rmtree(f'{w}/EditaLive_tmp', ignore_errors=True); \
 os.makedirs(f'{w}/Flash-VAED', exist_ok=True); \
@@ -79,16 +80,6 @@ shutil.rmtree(f'{w}/Flash-VAED_tmp', ignore_errors=True)" && \
 # Layer B (~10.6 GB): UMT5-XXL BF16 Text Encoder
 RUN python3 -c "from huggingface_hub import hf_hub_download; \
 hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename='models_t5_umt5-xxl-enc-bf16.pth', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False)" && \
-    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
-
-# Layer C (~18.5 GB): Wan2.2-Animate-14B DiT Shards 1 & 2
-RUN python3 -c "from huggingface_hub import hf_hub_download; \
-[hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename=f'diffusion_pytorch_model-0000{i}-of-00004.safetensors', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False) for i in (1, 2)]" && \
-    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
-
-# Layer D (~13.7 GB): Wan2.2-Animate-14B DiT Shards 3 & 4
-RUN python3 -c "from huggingface_hub import hf_hub_download; \
-[hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename=f'diffusion_pytorch_model-0000{i}-of-00004.safetensors', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False) for i in (3, 4)]" && \
     rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
 
 COPY cloudflare-worker/public/presets/ /opt/uno-live/models/presets/

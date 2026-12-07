@@ -37,8 +37,8 @@ jobs:
             [ "$TGT" = "all" ] || [ "$TGT" = "vip" ] && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
           else
             CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "Dockerfile Dockerfile.vip")
-            echo "$CHANGED" | grep -qE "^(Dockerfile$|gpu-worker/)" && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
-            echo "$CHANGED" | grep -qE "^(Dockerfile\.vip$|gpu-worker/)" && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
+            echo "$CHANGED" | grep -qE "^Dockerfile$" && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
+            echo "$CHANGED" | grep -qE "^(Dockerfile\.vip$|gpu-worker/editalive_wan_runner\.py$)" && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
           fi
 
   build-standard-3d:

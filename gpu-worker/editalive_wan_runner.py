@@ -40,10 +40,11 @@ def ensure_editalive_assets(root_dir: Path) -> Path:
     os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
     weights_dir = repo_dir / "weights"
     wan_marker = weights_dir / "Wan-Animate" / "process_checkpoint" / "pose2d" / "vitpose_h_wholebody.onnx"
+    dit_marker = weights_dir / "Wan-Animate" / "diffusion_pytorch_model-00004-of-00004.safetensors"
     lora_marker = weights_dir / "EditaLive" / "editalive_streaming.safetensors"
     vaed_marker = weights_dir / "Flash-VAED" / "Flash_VAED_Wan.pth"
 
-    if not (wan_marker.exists() and lora_marker.exists() and vaed_marker.exists()):
+    if not (wan_marker.exists() and dit_marker.exists() and lora_marker.exists() and vaed_marker.exists()):
         log.info("Downloading Wan2.2-Animate-14B + EditaLive LoRAs + Flash-VAED into %s ...", weights_dir)
         dl_script = repo_dir / "tools" / "download_weights.py"
         clean_env = {k: v for k, v in os.environ.items() if k not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN") or v.startswith("hf_")}
