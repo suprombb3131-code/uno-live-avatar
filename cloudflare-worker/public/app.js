@@ -17,6 +17,8 @@ const state = {
   selectedCharacterId: 'preset_praew',
   customCharDataUrl: '',
   twinVideoDataUrl: '',
+  twinVideoFile: null,
+  twinVideoSha: '',
   twinVideoName: '',
   forceReplaceVideoBg: false,
   selectedSceneId: 'beauty_counter',
@@ -335,6 +337,8 @@ function renderCharacters() {
       clearRenderedTestVideo(true);
       const hadVideo = Boolean(state.twinVideoDataUrl);
       state.twinVideoDataUrl = '';
+      state.twinVideoFile = null;
+      state.twinVideoSha = '';
       state.twinVideoName = '';
       state.forceReplaceVideoBg = false;
       if ($('enrolledTwinBanner')) $('enrolledTwinBanner').style.display = 'none';
@@ -365,6 +369,8 @@ function renderCharacters() {
       clearRenderedTestVideo(true);
       const hadVideo = Boolean(state.twinVideoDataUrl);
       state.twinVideoDataUrl = '';
+      state.twinVideoFile = null;
+      state.twinVideoSha = '';
       state.twinVideoName = '';
       state.forceReplaceVideoBg = false;
       if ($('enrolledTwinBanner')) $('enrolledTwinBanner').style.display = 'none';
@@ -694,22 +700,70 @@ function renderProducts() {
 // ============================================================================
 // 3. Video Upload Handler (Auto-Locks Native Room/Table Background!)
 // ============================================================================
-async function handleTwinVideoFile(file) {
-  if (!file) return;
-  if (file.size > 35 * 1024 * 1024) {
-    showToast('แนะนำคลิปวิดีโอความยาวประมาณ 8–25 วินาที ขนาดไม่เกิน 35 MB เพื่อความรวดเร็วบน Cloud GPU ครับ');
+async function computeFastFileSha(file) {
+  try {
+    const ab = await file.arrayBuffer();
+    const hashBuf = await crypto.subtle.digest('SHA-256', ab);
+    return Array.from(new Uint8Array(hashBuf))
+      .slice(0, 16)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return `f_${file.size}_${file.lastModified || Date.now()}`;
+  }
+}
+
+async function stageBinaryTwinVideoToPod(sessionId) {
+  if (!sessionId || !state.twinVideoFile) return;
+  const sha = state.twinVideoSha || (await computeFastFileSha(state.twinVideoFile));
+  state.twinVideoSha = sha;
+
+  // 1. Check if warm GPU pod already has this exact video cached in RAM (0-byte instant reuse!)
+  const chkResp = await fetch(
+    `/api/live/upload-twin-video?sessionId=${encodeURIComponent(sessionId)}&sha=${encodeURIComponent(sha)}&check=1`,
+    { method: 'POST' }
+  ).catch(() => null);
+  const chkData = chkResp ? await chkResp.json().catch(() => null) : null;
+  if (chkResp?.ok && chkData?.cached) {
     return;
   }
-  showToast('📹 กำลังโหลดคลิปวิดีโอต้นแบบเข้าสตูดิโอ...');
+
+  // 2. Stream raw binary bytes directly (zero 1.33x Base64 bloat, zero 128 MB Worker RAM crash up to 80 MB!)
+  const upResp = await fetch(
+    `/api/live/upload-twin-video?sessionId=${encodeURIComponent(sessionId)}&sha=${encodeURIComponent(sha)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: state.twinVideoFile,
+    }
+  );
+  if (!upResp.ok) {
+    const errObj = await upResp.json().catch(() => ({}));
+    throw new Error(errObj.error || 'อัปโหลดคลิปวิดีโอเข้า Cloud GPU ไม่สำเร็จ กรุณาลองกดอีกครั้งครับ');
+  }
+}
+
+async function handleTwinVideoFile(file) {
+  if (!file) return;
+  if (file.size > 80 * 1024 * 1024) {
+    showToast('รองรับคลิปวิดีโอความยาวสูงสุด 60 วินาที ขนาดไฟล์ไม่เกิน 80 MB ครับ');
+    return;
+  }
+  showToast('📹 กำลังโหลดคลิปวิดีโอต้นแบบ (รองรับสูงสุด 60 วินาที) เข้าสตูดิโอ...');
   clearRenderedTestVideo(true);
-  state.twinVideoDataUrl = await readFileAsDataUrl(file);
+  if (state.twinVideoDataUrl && state.twinVideoDataUrl.startsWith('blob:')) {
+    try { URL.revokeObjectURL(state.twinVideoDataUrl); } catch {}
+  }
+  state.twinVideoFile = file;
+  state.twinVideoSha = await computeFastFileSha(file);
+  state.twinVideoDataUrl = URL.createObjectURL(file);
   state.twinVideoName = file.name;
   // Auto-lock original_bg so RVM never cuts away the presenter's real wooden table or skincare products!
   state.selectedSceneId = 'original_bg';
   state.forceReplaceVideoBg = false;
 
   $('enrolledTwinBanner').style.display = 'flex';
-  $('enrolledTwinText').textContent = `✅ โหลดคลิปพร้อมใช้งาน: ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB · ล็อกฉากห้องและโต๊ะจริง 100%)`;
+  $('enrolledTwinText').textContent = `✅ โหลดคลิปพร้อมใช้งาน: ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB · รองรับเต็มสูงสุด 60 วินาที · ล็อกฉากจริง 100%)`;
   renderCharacters();
   renderScenes();
   updateStageStaticPreview();
@@ -732,8 +786,12 @@ function buildFullAutonomousConfig(includeHeavyMedia = false, clearTwinVideo = f
     engineMode: 'autonomous_twin',
     characterId: state.selectedCharacterId,
     characterDataUrl: includeHeavyMedia ? state.customCharDataUrl || undefined : undefined,
-    twinVideoDataUrl: includeHeavyMedia && state.twinVideoDataUrl ? state.twinVideoDataUrl : undefined,
-    clearTwinVideo: Boolean(clearTwinVideo || !state.twinVideoDataUrl),
+    twinVideoDataUrl:
+      includeHeavyMedia && state.twinVideoDataUrl && !state.twinVideoFile && state.twinVideoDataUrl.startsWith('data:')
+        ? state.twinVideoDataUrl
+        : undefined,
+    twinVideoSha: state.twinVideoFile && state.twinVideoSha ? state.twinVideoSha : undefined,
+    clearTwinVideo: Boolean(clearTwinVideo || (!state.twinVideoDataUrl && !state.twinVideoFile)),
     forceReplaceVideoBg: Boolean(state.forceReplaceVideoBg),
     bgSceneId: state.selectedSceneId,
     bgSceneDataUrl: includeHeavyMedia ? state.customSceneDataUrl || undefined : undefined,
@@ -878,12 +936,16 @@ async function runCloudPreviewTest() {
 
     setBootOverlay(
       true,
-      `🎙️ กำลังสังเคราะห์เสียง U-NO + วาดปาก MuseTalk 1.5 บน ${readyInfo.gpuName}...`,
-      state.twinVideoDataUrl
-        ? 'กำลังอัปโหลดคลิปของคุณและเรนเดอร์ปากพูดซิงก์เสียงจริง (ประมาณ 5–15 วินาที)...'
-        : 'กำลังสร้างคลิปลูปพูดและซ้อนป้ายสินค้า PiP คมชัด...',
+      `🎙️ กำลังสังเคราะห์เสียง AI + วาดปาก MuseTalk 1.5 บน ${readyInfo.gpuName}...`,
+      state.twinVideoFile
+        ? 'กำลังส่งคลิปวิดีโอต้นแบบความละเอียดสูง (สูงสุด 60 วิ) และเรนเดอร์ปากซิงก์เสียงจริง...'
+        : 'กำลังสร้างคลิปลูปพูดและผสมเสียงห้องสตูดิโอ...',
       93
     );
+
+    if (state.twinVideoFile) {
+      await stageBinaryTwinVideoToPod(previewSess.id);
+    }
 
     const customScript = ($('previewScriptInput')?.value || '').trim();
     const renderResp = await fetch('/api/live/preview-render', {
@@ -1092,10 +1154,13 @@ async function startAutonomousLive() {
     // Pre-stage heavy media (>1 MB twinVideoDataUrl + custom images + product clips) via HTTPS POST BEFORE billing/WS starts!
     setBootOverlay(
       true,
-      `📹 กำลังซิงก์คลิปร่างแยก & ตู้สินค้าเข้า ${readyInfo.gpuName}...`,
-      'กำลังเตรียมเฟรม MuseTalk 1.5 FP16 และเสียงพูด U-NO (ฟรี 0 เครดิต)...',
+      `📹 กำลังซิงก์คลิปร่างแยก (สูงสุด 60 วิ) & ตู้สินค้าเข้า ${readyInfo.gpuName}...`,
+      'กำลังเตรียมเฟรม MuseTalk 1.5 FP16 และเสียงพูด AI (ฟรี 0 เครดิต)...',
       92
     );
+    if (state.twinVideoFile) {
+      await stageBinaryTwinVideoToPod(session.id);
+    }
     const stageResp = await fetch('/api/live/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1207,6 +1272,9 @@ async function stopAutonomousLive(silent = false) {
 
 async function pushLiveConfigUpdate(includeHeavy = false, clearTwinVideo = false) {
   if (!state.liveSession) return;
+  if (includeHeavy && !clearTwinVideo && state.twinVideoFile) {
+    await stageBinaryTwinVideoToPod(state.liveSession.id).catch(() => {});
+  }
   // Always send lightweight payload over WebSocket (<4 KB)
   if (state.ws && state.ws.readyState === WebSocket.OPEN && !includeHeavy) {
     state.ws.send(JSON.stringify({ type: 'config', config: buildFullAutonomousConfig(false, clearTwinVideo) }));
@@ -1883,7 +1951,12 @@ function bindEvents() {
 
   $('btnClearTwinVideo').onclick = () => {
     clearRenderedTestVideo(true);
+    if (state.twinVideoDataUrl && state.twinVideoDataUrl.startsWith('blob:')) {
+      try { URL.revokeObjectURL(state.twinVideoDataUrl); } catch {}
+    }
     state.twinVideoDataUrl = '';
+    state.twinVideoFile = null;
+    state.twinVideoSha = '';
     state.twinVideoName = '';
     state.forceReplaceVideoBg = false;
     if (state.selectedSceneId === 'original_bg') {
@@ -1901,6 +1974,8 @@ function bindEvents() {
     if (!file) return;
     clearRenderedTestVideo(true);
     state.twinVideoDataUrl = '';
+    state.twinVideoFile = null;
+    state.twinVideoSha = '';
     state.twinVideoName = '';
     state.forceReplaceVideoBg = false;
     $('enrolledTwinBanner').style.display = 'none';
