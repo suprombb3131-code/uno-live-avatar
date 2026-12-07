@@ -8,7 +8,7 @@ import { GPU_SUPERVISOR_B64 } from './gpu-bundle.mjs';
 
 const RUNPOD_GRAPHQL_URL = 'https://api.runpod.io/graphql';
 const WORKER_DIRECT_ORIGIN = 'https://uno-live-avatar-studio.arunsuprom4.workers.dev';
-const REQUIRED_ENGINE_VERSION = 'uno-autonomous-twin-v6.0';
+const REQUIRED_ENGINE_VERSION = 'uno-autonomous-twin-v6.1';
 
 export const GPU_COST_ESTIMATES_THB_PER_MIN = {
   'NVIDIA L4': 0.42,
@@ -131,7 +131,7 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
   const apiKey = (settings.runpodApiKey || env.RUNPOD_API_KEY || '').trim();
   const sharedSecret = (settings.workerSharedSecret || env.WORKER_SHARED_SECRET || session.worker_secret || '').trim();
   const targetTier = resolvePodTier(engineMode);
-  const maxSessions = targetTier === 'vip' ? 1 : Math.max(1, Number(settings.maxSessionsPerPod || 2));
+  const maxSessions = targetTier === 'vip' ? 1 : Math.max(1, Number(settings.maxSessionsPerPod || 8));
   const graceMs = Math.max(30, Number(settings.idleGraceSeconds ?? 180)) * 1000;
 
   // 1. Check Explicit Warm Pod Endpoint first (if tier-compatible)
@@ -315,8 +315,8 @@ export async function provisionOrAttachGpuPod({ db, settings, env, session, engi
   const volumeInGb = networkVolumeId ? 0 : (isPrebakedImage ? 0 : Number(settings.volumeInGb || 0));
   const containerDiskInGb =
     targetTier === 'vip'
-      ? (isPrebakedImage ? 80 : 100)
-      : (isPrebakedImage ? 35 : Math.max(45, Number(settings.containerDiskInGb || 50)));
+      ? (isPrebakedImage ? 90 : 100)
+      : (isPrebakedImage ? 60 : Math.max(60, Number(settings.containerDiskInGb || 60)));
 
   const podFetchOrigin = settings.workerDirectOrigin || WORKER_DIRECT_ORIGIN || callbackOrigin;
   const bootstrapCmd =
