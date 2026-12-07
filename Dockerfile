@@ -75,12 +75,10 @@ COPY gpu-worker/autonomous_director.py /opt/uno-live/autonomous_director.py
 COPY gpu-worker/personalive_runner.py /opt/uno-live/personalive_runner.py
 COPY gpu-worker/editalive_wan_runner.py /opt/uno-live/editalive_wan_runner.py
 COPY gpu-worker/server.py /opt/uno-live/server.py
+COPY gpu-worker/supervisor.py /opt/uno-live/supervisor.py
 COPY cloudflare-worker/public/presets/ /opt/uno-live/models/presets/
 COPY cloudflare-worker/public/scenes/ /opt/uno-live/models/scenes/
 
-RUN printf '#!/usr/bin/env bash\nset -e\nO="${UNO_LIVE_ORIGIN:-https://live.unoaistudio.com}"\ncurl -fsSL --max-time 5 "$O/api/gpu-hyperreal-engine.py" -o /opt/uno-live/hyperreal_engine.py || true\ncurl -fsSL --max-time 5 "$O/api/gpu-musetalk-runner.py" -o /opt/uno-live/musetalk_twin_runner.py || true\ncurl -fsSL --max-time 5 "$O/api/gpu-autonomous-director.py" -o /opt/uno-live/autonomous_director.py || true\ncurl -fsSL --max-time 5 "$O/api/gpu-worker-bundle.py" -o /opt/uno-live/server.py || true\nCUDA_PATHS=$(python3 -c "import glob, os, sys, torch; ps=[os.path.join(os.path.dirname(torch.__file__), \"lib\"), \"/usr/local/cuda/lib64\", \"/usr/lib/x86_64-linux-gnu\"]; [ps.extend(glob.glob(os.path.join(sp, \"nvidia\", \"*\", \"lib\"))) for sp in sys.path if os.path.isdir(os.path.join(sp, \"nvidia\"))]; print(\":\".join(dict.fromkeys(p for p in ps if os.path.isdir(p))))")\nexport LD_LIBRARY_PATH="${CUDA_PATHS}:${LD_LIBRARY_PATH}"\nexport PYTHONPATH="/opt/uno-live:${PYTHONPATH}"\nexec python3 -m uvicorn server:app --app-dir /opt/uno-live --host 0.0.0.0 --port "${UNO_PORT:-8765}" --workers 1\n' > /opt/uno-live/start-prebaked.sh && \
-    chmod +x /opt/uno-live/start-prebaked.sh
-
 EXPOSE 8765
 
-CMD ["/opt/uno-live/start-prebaked.sh"]
+CMD ["python3", "/opt/uno-live/supervisor.py"]
