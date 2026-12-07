@@ -39,7 +39,7 @@ const DEFAULT_SETTINGS = {
   gpuWorkerPort: 8765,
   maxSessionsPerPod: 2,
   idleGraceSeconds: 180,
-  dockerImage: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
+  dockerImage: 'ghcr.io/suprombb3131-code/uno-live-avatar:standard-v3.0',
   vipDockerImage: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
   volumeInGb: 0,
   containerDiskInGb: 50,

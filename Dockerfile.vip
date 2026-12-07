@@ -1,11 +1,8 @@
 # ==============================================================================
 # U-NO Live Avatar Studio v3.0 — VIP Full-Body Room Standalone Image (48-80GB)
-# Pre-bakes:
-#   1. GVCLab/EditaLive + Wan-AI/Wan2.2-Animate-14B + 2-Step Distilled Streaming LoRAs
-#   2. ViTPose-H WholeBody (133 Joints: Body + Hands + Face) + YOLOv10m + Flash-VAED
-#   3. Base HyperReal RVM Matting + Presets & DSLR Studio Scenes
-#
-# Target GPUs: NVIDIA L40S (48GB FP8) / NVIDIA H100 (80GB FP8) / A100 (80GB BF16)
+# Split into 4 balanced model layers (~10-18GB each) for:
+#   1. Zero disk overflow during GitHub Actions GHCR compression
+#   2. 3x faster parallel multi-layer pull/extract on RunPod L40S / H100 hosts
 # ==============================================================================
 FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
 LABEL org.opencontainers.image.source="https://github.com/suprombb3131-code/uno-live-avatar"
@@ -54,7 +51,8 @@ RUN python3 -c "import torch, torchvision; open('/tmp/tc.txt','w').write(f'torch
         "decord>=0.6.0" \
         "imageio[ffmpeg]>=2.34.0" \
         "loguru>=0.7.2" \
-        "matplotlib>=3.8.0"
+        "matplotlib>=3.8.0" && \
+    rm -f /tmp/tc.txt
 
 COPY gpu-worker/download_models.py /opt/uno-live/download_models.py
 COPY gpu-worker/hyperreal_engine.py /opt/uno-live/hyperreal_engine.py
@@ -62,9 +60,36 @@ COPY gpu-worker/personalive_runner.py /opt/uno-live/personalive_runner.py
 COPY gpu-worker/editalive_wan_runner.py /opt/uno-live/editalive_wan_runner.py
 COPY gpu-worker/server.py /opt/uno-live/server.py
 
+# Layer A (~11 GB): Base ONNX + EditaLive Repo + LoRAs + Flash-VAED + ViTPose-H + CLIP + VAE + Tokenizer
 RUN python3 /opt/uno-live/download_models.py /opt/uno-live/models && \
-    python3 -c "from pathlib import Path; from editalive_wan_runner import ensure_editalive_assets; ensure_editalive_assets(Path('/opt/uno-live/models'))" && \
-    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/**/.cache /opt/uno-live/models/EditaLive/.cache
+    git clone --depth 1 https://github.com/GVCLab/EditaLive.git /opt/uno-live/models/EditaLive && \
+    python3 -c "from huggingface_hub import snapshot_download, hf_hub_download; \
+w = '/opt/uno-live/models/EditaLive/weights'; \
+snapshot_download('Wan-AI/Wan2.2-Animate-14B', local_dir=f'{w}/Wan-Animate', ignore_patterns=['relighting_lora/*', 'relighting_lora.ckpt', 'process_checkpoint/sam2/*', 'xlm-roberta-large/*', 'models_t5_umt5-xxl-enc-bf16.pth', 'diffusion_pytorch_model-*.safetensors'], token=False); \
+[hf_hub_download('huaichang/EditaLive', filename=f'weights/{f}', local_dir=f'{w}/EditaLive_tmp', token=False) for f in ('editalive_edit.safetensors', 'editalive_streaming.safetensors', 'lightx2v.safetensors')]; \
+import os, shutil; os.makedirs(f'{w}/EditaLive', exist_ok=True); \
+[shutil.move(f'{w}/EditaLive_tmp/weights/{f}', f'{w}/EditaLive/{f}') for f in ('editalive_edit.safetensors', 'editalive_streaming.safetensors', 'lightx2v.safetensors')]; \
+shutil.rmtree(f'{w}/EditaLive_tmp', ignore_errors=True); \
+os.makedirs(f'{w}/Flash-VAED', exist_ok=True); \
+hf_hub_download('Aoko955/Flash-VAED', filename='models/wan/Flash_VAED_Wan.pth', local_dir=f'{w}/Flash-VAED_tmp', token=False); \
+shutil.move(f'{w}/Flash-VAED_tmp/models/wan/Flash_VAED_Wan.pth', f'{w}/Flash-VAED/Flash_VAED_Wan.pth'); \
+shutil.rmtree(f'{w}/Flash-VAED_tmp', ignore_errors=True)" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/**/.cache
+
+# Layer B (~10.6 GB): UMT5-XXL BF16 Text Encoder
+RUN python3 -c "from huggingface_hub import hf_hub_download; \
+hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename='models_t5_umt5-xxl-enc-bf16.pth', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False)" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
+
+# Layer C (~18.5 GB): Wan2.2-Animate-14B DiT Shards 1 & 2
+RUN python3 -c "from huggingface_hub import hf_hub_download; \
+[hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename=f'diffusion_pytorch_model-0000{i}-of-00004.safetensors', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False) for i in (1, 2)]" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
+
+# Layer D (~13.7 GB): Wan2.2-Animate-14B DiT Shards 3 & 4
+RUN python3 -c "from huggingface_hub import hf_hub_download; \
+[hf_hub_download('Wan-AI/Wan2.2-Animate-14B', filename=f'diffusion_pytorch_model-0000{i}-of-00004.safetensors', local_dir='/opt/uno-live/models/EditaLive/weights/Wan-Animate', token=False) for i in (3, 4)]" && \
+    rm -rf /root/.cache /tmp/* /opt/uno-live/models/EditaLive/weights/Wan-Animate/.cache
 
 COPY cloudflare-worker/public/presets/ /opt/uno-live/models/presets/
 COPY cloudflare-worker/public/scenes/ /opt/uno-live/models/scenes/

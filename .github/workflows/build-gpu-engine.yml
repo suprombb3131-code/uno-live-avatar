@@ -9,13 +9,41 @@ on:
       - 'gpu-worker/**'
       - '.github/workflows/build-gpu-engine.yml'
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which image(s) to build: all, standard, or vip'
+        required: false
+        default: 'all'
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      standard: ${{ steps.check.outputs.standard }}
+      vip: ${{ steps.check.outputs.vip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TGT="${{ github.event.inputs.target || 'all' }}"
+            [ "$TGT" = "all" ] || [ "$TGT" = "standard" ] && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
+            [ "$TGT" = "all" ] || [ "$TGT" = "vip" ] && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "Dockerfile Dockerfile.vip")
+            echo "$CHANGED" | grep -qE "^(Dockerfile$|gpu-worker/)" && echo "standard=true" >> $GITHUB_OUTPUT || echo "standard=false" >> $GITHUB_OUTPUT
+            echo "$CHANGED" | grep -qE "^(Dockerfile\.vip$|gpu-worker/)" && echo "vip=true" >> $GITHUB_OUTPUT || echo "vip=false" >> $GITHUB_OUTPUT
+          fi
+
   build-standard-3d:
+    needs: changes
+    if: needs.changes.outputs.standard == 'true'
     name: Build Standard 3D Image (PersonaLive + HyperSwap Pro)
     runs-on: ubuntu-latest
     steps:
@@ -29,9 +57,6 @@ jobs:
           large-packages: true
           docker-images: true
           swap-storage: true
-
-      - name: Check Free Disk Space
-        run: df -h
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -52,6 +77,8 @@ jobs:
           docker push "${IMG}:standard-latest"
 
   build-vip-wan:
+    needs: changes
+    if: needs.changes.outputs.vip == 'true'
     name: Build VIP Full-Body Image (EditaLive + Wan2.2-Animate-14B)
     runs-on: ubuntu-latest
     steps:
@@ -66,8 +93,12 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Check Free Disk Space
-        run: df -h
+      - name: Configure Docker Sequential Layer Upload (Saves 30GB Temp Disk)
+        run: |
+          sudo jq '. + {"max-concurrent-uploads": 1}' /etc/docker/daemon.json 2>/dev/null > /tmp/daemon.json || echo '{"max-concurrent-uploads": 1}' > /tmp/daemon.json
+          sudo mv /tmp/daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+          df -h
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -79,10 +110,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push VIP 14B Image Direct to GHCR
+      - name: Build & Push 4-Layer VIP 14B Image Direct to GHCR
         run: |
           REPO_LC=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           IMG="ghcr.io/${REPO_LC}"
           DOCKER_BUILDKIT=1 docker build -f Dockerfile.vip -t "${IMG}:vip-v3.0" -t "${IMG}:vip-latest" .
+          df -h
           docker push "${IMG}:vip-v3.0"
           docker push "${IMG}:vip-latest"
