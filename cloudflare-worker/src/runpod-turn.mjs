@@ -8,7 +8,7 @@ import { GPU_SUPERVISOR_B64 } from './gpu-bundle.mjs';
 
 const RUNPOD_GRAPHQL_URL = 'https://api.runpod.io/graphql';
 const WORKER_DIRECT_ORIGIN = 'https://uno-live-avatar-studio.arunsuprom4.workers.dev';
-const REQUIRED_ENGINE_VERSION = 'uno-autonomous-twin-v6.1';
+const REQUIRED_ENGINE_VERSION = 'uno-autonomous-twin-v6.3';
 
 export const GPU_COST_ESTIMATES_THB_PER_MIN = {
   'NVIDIA L4': 0.42,
