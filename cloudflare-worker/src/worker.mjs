@@ -1757,6 +1757,42 @@ export default {
         });
       }
 
+      if (pathname === '/api/live/upload-twin-video' && request.method === 'POST') {
+        const user = await getAuthenticatedUser(request, env.DB);
+        if (!user) return jsonRes(401, { ok: false, error: 'กรุณาเข้าสู่ระบบ' });
+
+        const sessionId = String(url.searchParams.get('sessionId') || '').trim();
+        const videoSha = String(url.searchParams.get('sha') || request.headers.get('X-Video-Sha') || '').trim();
+        const checkOnly = url.searchParams.get('check') === '1' || request.headers.get('X-Check-Only') === '1';
+        const sess = await env.DB.prepare('SELECT * FROM live_sessions WHERE id = ? AND user_id = ?')
+          .bind(sessionId, user.id)
+          .first();
+        if (!sess || !sess.pod_endpoint) {
+          return jsonRes(404, { ok: false, error: 'ไม่พบเครื่อง Cloud GPU สำหรับรับไฟล์คลิปวิดีโอ' });
+        }
+
+        const upstreamUrl = `${sess.pod_endpoint.replace(/\/+$/, '')}/session/${encodeURIComponent(sessionId)}/twin_video_binary`;
+        const upHeaders = {
+          'Content-Type': 'application/octet-stream',
+          ...(sess.worker_secret ? { 'X-Worker-Secret': sess.worker_secret } : {}),
+          ...(videoSha ? { 'X-Video-Sha': videoSha } : {}),
+          ...(checkOnly ? { 'X-Check-Only': '1' } : {}),
+        };
+        const upResp = await fetch(upstreamUrl, {
+          method: 'POST',
+          headers: upHeaders,
+          body: checkOnly ? new Uint8Array(0) : request.body,
+        });
+        const upData = await upResp.json().catch(() => ({}));
+        if (!upResp.ok || !upData?.ok) {
+          return jsonRes(502, {
+            ok: false,
+            error: upData?.detail || upData?.error || 'อัปโหลดไฟล์คลิปวิดีโอเข้า Cloud GPU ไม่สำเร็จ',
+          });
+        }
+        return jsonRes(200, upData);
+      }
+
       if (pathname === '/api/live/preview-render' && request.method === 'POST') {
         const user = await getAuthenticatedUser(request, env.DB);
         if (!user) return jsonRes(401, { ok: false, error: 'กรุณาเข้าสู่ระบบ' });
