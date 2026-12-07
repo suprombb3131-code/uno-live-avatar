@@ -5,6 +5,8 @@ import {
   CHARACTER_PRESETS,
   STUDIO_SCENES,
   RVC_VOICES,
+  ROOM_ACOUSTIC_PRESETS,
+  BGM_PRESET_TRACKS,
   RTMP_PLATFORM_PRESETS,
 } from './presets.mjs';
 import {
@@ -42,7 +44,7 @@ const DEFAULT_SETTINGS = {
   gpuTypeId: 'NVIDIA GeForce RTX 4090',
   cloudType: 'SECURE',
   gpuWorkerPort: 8765,
-  maxSessionsPerPod: 2,
+  maxSessionsPerPod: 8,
   idleGraceSeconds: 180,
   // Pre-baked MuseTalk 1.5 FP16 + ONNXRuntime-GPU All-in-One Image (zero pip/apt/model download on RunPod boot!)
   dockerImage: 'ghcr.io/suprombb3131-code/uno-live-avatar:musetalk-v6.0',
@@ -692,27 +694,37 @@ async function generateSmartThaiLiveScript(env, settings, payload = {}) {
     return s;
   };
 
-  // 1. Direct Google Gemini 2.5 Flash API when key is configured
+  // 1. Direct Google Gemini 3.5 Flash-Lite Interactions API when key is configured
   const geminiKey = String(payload.geminiApiKey || settings?.geminiApiKey || env?.GEMINI_API_KEY || '').trim();
   if (geminiKey) {
     try {
-      const gResp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sysPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature: 0.94, maxOutputTokens: 180 },
-          }),
-        }
-      );
+      const gResp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': geminiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          system_instruction: sysPrompt,
+          input: userPrompt,
+          generation_config: { thinking_level: 'minimal' },
+        }),
+      });
       if (gResp.ok) {
         const gj = await gResp.json();
-        const txt = cleanOutput(gj?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+        let combined = '';
+        for (const stp of gj?.steps || []) {
+          if (stp?.type === 'model_output') {
+            for (const c of stp?.content || []) {
+              if (c?.type === 'text' && c?.text) combined += c.text;
+            }
+          }
+        }
+        const txt = cleanOutput(combined || gj?.output_text || '');
         if (txt.length >= 24) {
-          return { ok: true, engine: 'gemini-2.5-flash', script: txt };
+          return { ok: true, engine: 'gemini-3.5-flash-lite', script: txt };
         }
       }
     } catch {}
@@ -954,6 +966,9 @@ export default {
           characters: CHARACTER_PRESETS,
           scenes: STUDIO_SCENES,
           voices: RVC_VOICES,
+          roomAcoustics: ROOM_ACOUSTIC_PRESETS,
+          bgmTracks: BGM_PRESET_TRACKS,
+          hasSystemGeminiKey: Boolean(settings.geminiApiKey || env.GEMINI_API_KEY),
           rtmpPlatforms: RTMP_PLATFORM_PRESETS,
         });
       }
@@ -1008,18 +1023,10 @@ export default {
         const body = await request.json().catch(() => ({}));
         const settings = await getSettings(env.DB, env);
         const unoKey = String(body.unoApiKey || settings.unoDefaultApiKey || env.UNO_DEFAULT_API_KEY || '').trim();
+        const geminiKey = String(body.geminiApiKey || settings.geminiApiKey || env.GEMINI_API_KEY || '').trim();
         const voiceId = String(body.voiceId || 'seller_sweet_plead').trim();
         const chosenPreset = RVC_VOICES.find((v) => v.id === voiceId);
 
-        // Instant <50ms pre-baked real U-NO Studio sample playback for all 6 built-in Expressive Live-Seller voices!
-        if (chosenPreset?.group === 'uno_expressive_seller' && !body.forceDynamicText) {
-          return jsonRes(200, {
-            ok: true,
-            voiceId,
-            voiceEngineUsed: 'uno_expressive_seller',
-            audioDataUrl: `/voices/${encodeURIComponent(voiceId)}.mp3`,
-          });
-        }
         const emoSamples = {
           sweet_plead: 'ทุกคนขาา วันนี้มีโปรพิเศษเฉพาะในไลฟ์นี้มาอ้อนกันสดๆ เลยน้า คุ้มมากจริงๆ รีบกดรับสิทธิ์กันนะคะคนดี',
           flash_urgent: 'ทุกคนขา นาทีทองไฟลุกมาแล้วค่า! โปรลดพิเศษพร้อมส่งฟรีเฉพาะในไลฟ์นี้ รีบคว้าด่วนก่อนหมดรอบเลยนะคะ!',
@@ -1032,6 +1039,87 @@ export default {
           (chosenPreset?.emotion_style && emoSamples[chosenPreset.emotion_style]) ||
           'สวัสดีค่ะทุกคน ทดสอบเสียงพากย์อินเนอร์แม่ค้าไลฟ์สดจากคลัง U-NO ชัดแจ๋วพร้อมปิดการขายแล้วค่ะ';
         const text = String(body.text || defaultSample).slice(0, 220);
+
+        // 0A. Google Gemini 3.8 Flash TTS Studio Voices (Native 24kHz WAV via Interactions API!)
+        if (chosenPreset?.group === 'gemini_flash_tts' || voiceId.startsWith('gemini_')) {
+          if (geminiKey) {
+            for (const gemModel of ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']) {
+              try {
+                const gemResp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                  method: 'POST',
+                  headers: {
+                    'x-goog-api-key': geminiKey,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    model: gemModel,
+                    store: false,
+                    input: [
+                      {
+                        type: 'user_input',
+                        content: [
+                          {
+                            type: 'text',
+                            text,
+                            annotations: chosenPreset?.gemini_style
+                              ? [{ type: 'speech_metadata', style: chosenPreset.gemini_style }]
+                              : [],
+                          },
+                        ],
+                      },
+                    ],
+                    response_format: { type: 'audio' },
+                    generation_config: {
+                      speech_config: [{ voice: chosenPreset?.gemini_voice || 'Leda' }],
+                    },
+                  }),
+                });
+                if (gemResp.ok) {
+                  const gemJson = await gemResp.json();
+                  let audioB64 = '';
+                  let mimeT = 'audio/wav';
+                  for (const stp of gemJson?.steps || []) {
+                    if (stp?.type === 'model_output') {
+                      for (const c of stp?.content || []) {
+                        if (c?.type === 'audio' && c?.data) {
+                          audioB64 = c.data;
+                          if (c.mime_type) mimeT = c.mime_type;
+                        }
+                      }
+                    }
+                  }
+                  if (audioB64) {
+                    return jsonRes(200, {
+                      ok: true,
+                      voiceId,
+                      voiceEngineUsed: gemModel.replace(/[.-]/g, '_'),
+                      audioDataUrl: `data:${mimeT};base64,${audioB64}`,
+                    });
+                  }
+                }
+              } catch {}
+            }
+          }
+          // Instant zero-fail preview fallback if user hasn't pasted a Gemini API key yet
+          const pairedSample = chosenPreset?.paired_seller_sample || 'seller_sweet_plead';
+          return jsonRes(200, {
+            ok: true,
+            voiceId,
+            voiceEngineUsed: 'paired_seller_preview',
+            needsGeminiKeyHint: !geminiKey,
+            audioDataUrl: `/voices/${encodeURIComponent(pairedSample)}.mp3`,
+          });
+        }
+
+        // 0B. Instant <50ms pre-baked real U-NO Studio sample playback for all 6 built-in Expressive Live-Seller voices!
+        if (chosenPreset?.group === 'uno_expressive_seller' && !body.forceDynamicText) {
+          return jsonRes(200, {
+            ok: true,
+            voiceId,
+            voiceEngineUsed: 'uno_expressive_seller',
+            audioDataUrl: `/voices/${encodeURIComponent(voiceId)}.mp3`,
+          });
+        }
 
         // If a warm Cloud GPU pod is currently active/ready, synthesize preview audio directly on Cloud GPU!
         try {
@@ -2263,6 +2351,12 @@ export default {
           musetalkBboxShift,
           musetalkFeather,
           musetalkColorMatch,
+          roomAcousticPreset: body.roomAcousticPreset ? String(body.roomAcousticPreset) : undefined,
+          roomAcousticMix: body.roomAcousticMix !== undefined ? Number(body.roomAcousticMix) : undefined,
+          bgmTrackId: body.bgmTrackId !== undefined ? String(body.bgmTrackId) : undefined,
+          bgmAudioDataUrl: body.bgmAudioDataUrl || undefined,
+          bgmVolume: body.bgmVolume !== undefined ? Number(body.bgmVolume) : undefined,
+          bgmDuckLevel: body.bgmDuckLevel !== undefined ? Number(body.bgmDuckLevel) : undefined,
           activeProductId: body.activeProductId,
           products: Array.isArray(body.products) ? body.products : undefined,
           unoApiKey: String(body.unoApiKey || settings.unoDefaultApiKey || env.UNO_DEFAULT_API_KEY || '').trim() || undefined,
@@ -2545,6 +2639,9 @@ export default {
           }
           if (typeof body.runpodApiKey === 'string' && body.runpodApiKey.trim()) {
             settings.runpodApiKey = body.runpodApiKey.trim();
+          }
+          if (typeof body.geminiApiKey === 'string' && body.geminiApiKey.trim()) {
+            settings.geminiApiKey = body.geminiApiKey.trim();
           }
           if (typeof body.stripeSecretKey === 'string' && body.stripeSecretKey.trim()) {
             settings.stripeSecretKey = body.stripeSecretKey.trim();
