@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   maxSessionsPerPod: 2,
   idleGraceSeconds: 180,
   dockerImage: 'ghcr.io/suprombb3131-code/uno-live-avatar:standard-v3.0',
-  vipDockerImage: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
+  vipDockerImage: 'ghcr.io/suprombb3131-code/uno-live-avatar:vip-v3.0',
   volumeInGb: 0,
   containerDiskInGb: 50,
   networkVolumeId: '',
